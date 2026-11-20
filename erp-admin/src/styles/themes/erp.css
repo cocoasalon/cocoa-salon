@@ -1,0 +1,25 @@
+/*
+ * Tema raíz del ERP.
+ * Los componentes deben consumir estos valores mediante las clases
+ * Tailwind `brand-*` declaradas en app/globals.css.
+ */
+:root,
+[data-theme="erp"] {
+  color-scheme: light;
+
+  /* Acciones */
+  --theme-color-primary: #000000;   /* Acciones Botones */
+  --theme-color-primary-hover: #000000;  /* Hover de botones */
+
+
+  --theme-color-primary-active: #55b559;/* sin uso todavia */
+
+  --theme-color-secondary: #F7F7F8; /* para las tablas  */
+
+  /* Superficies */
+  --theme-color-background: #F7F7F8;/* para el menu */
+
+  /* Texto */
+  --theme-color-text-claro: #ffffff;
+  --theme-color-text-oscuro: #171717;
+}

@@ -1,0 +1,26 @@
+# Database backups & dumps (Strict Security Rule)
+backups/
+/backups/
+*.dump
+*.dump.gpg
+*.dump.enc
+*.sql.gz
+*.toc
+.pgpass
+pgpass.conf
+
+# Environment and secret files
+.env
+.env.*
+!.env.example
+
+# Datos locales, archivos privados y herramientas
+**/node_modules/
+**/.next/
+**/dist/
+**/uploads/
+.aws/
+.ssh/
+*.key
+*.p12
+*.pfx
