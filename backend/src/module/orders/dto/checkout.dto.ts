@@ -13,11 +13,12 @@ import {
   ArrayNotEmpty,
   ValidateIf,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import { CheckoutSource } from '../enums/checkout-source.enum';
 import { DeliveryType } from '../enums/delivery-type.enum';
 import { PaymentMethod } from '../../payments/enums/payment-method.enum';
 import { LegalAcceptanceItemDto } from '../../legal/dto/legal-acceptance.dto';
+import { validateAndNormalizeSalvadoranPhone } from '../utils/salvadoran-phone.validator';
 
 export class CheckoutItemDto {
   @ApiProperty({
@@ -34,6 +35,22 @@ export class CheckoutItemDto {
   @IsInt()
   @Min(1, { message: 'La cantidad debe ser al menos 1' })
   quantity!: number;
+
+  @ApiPropertyOptional({
+    description: 'UUID del producto padre (opcional para validación cruzada)',
+    example: '123e4567-e89b-12d3-a456-426614174000',
+  })
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
+
+  @ApiPropertyOptional({
+    description: 'SKU del producto o variante (opcional)',
+    example: 'SKU-SHIRT-M-BLU',
+  })
+  @IsOptional()
+  @IsString()
+  sku?: string;
 
   @ApiProperty({
     description:
@@ -65,9 +82,11 @@ export class CheckoutContactDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Número telefónico de contacto',
+    description:
+      'Número telefónico de contacto salvadoreño (Formatos admitidos: 71234567, 7123 4567, +50371234567; normalizado canónicamente a +503XXXXXXXX)',
     example: '+50371234567',
   })
+  @Transform(({ value }) => validateAndNormalizeSalvadoranPhone(value))
   @IsString()
   phone!: string;
 

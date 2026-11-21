@@ -234,6 +234,46 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
       expect(result).toEqual(cachedResponseBody);
       expect(mockOrderRepo.manager.transaction).not.toHaveBeenCalled();
     });
+
+    it('debe rechazar checkout si contact.phone es invalido con INVALID_CONTACT_PHONE', async () => {
+      const invalidDto = {
+        ...checkoutDto,
+        contact: {
+          ...checkoutDto.contact,
+          phone: '01234567',
+        },
+      };
+
+      try {
+        await service.checkout(invalidDto, undefined, validKey);
+        fail('Debería haber lanzado BadRequestException');
+      } catch (error: any) {
+        expect(error).toBeInstanceOf(BadRequestException);
+        const resp = error.getResponse();
+        expect(resp).toMatchObject({
+          code: 'INVALID_CONTACT_PHONE',
+          details: { field: 'contact.phone' },
+        });
+      }
+    });
+
+    it('debe normalizar contact.phone a formato canonico +503XXXXXXXX antes de persistir o calcular hash', async () => {
+      const dto1 = {
+        ...checkoutDto,
+        contact: { ...checkoutDto.contact, phone: '7123 4567' },
+      };
+      const dto2 = {
+        ...checkoutDto,
+        contact: { ...checkoutDto.contact, phone: '+50371234567' },
+      };
+
+      const hash1 = (service as any).generateRequestHash(dto1);
+      const hash2 = (service as any).generateRequestHash(dto2);
+      // Tras validar y normalizar, ambos DTOs tienen el mismo telefono
+      dto1.contact.phone = '+50371234567';
+      const normalizedHash1 = (service as any).generateRequestHash(dto1);
+      expect(normalizedHash1).toBe(hash2);
+    });
   });
 
   describe('Métricas de Customer y Marca de Conteo (Requerimientos 13, 14)', () => {

@@ -22,6 +22,7 @@ import { InventoryReservation } from '../../inventory/entities/inventory-reserva
 import { ReservationStatus } from '../../inventory/enums/reservation-status.enum';
 import { CHECKOUT_CONFIG } from '../config/checkout.config';
 import { hashGuestToken } from '../../../common/utils/security.util';
+import { validateAndNormalizeSalvadoranPhone } from '../utils/salvadoran-phone.validator';
 
 export interface PriceCalculationResult {
   salePrice: number;
@@ -140,13 +141,7 @@ export class OrderPricingService {
       );
     }
 
-    const phoneClean = contact.phone.trim().replace(/[^\d+]/g, '');
-    const phoneRegex = /^\+?[1-9]\d{1,14}$/;
-    if (!phoneRegex.test(phoneClean)) {
-      throw new BadRequestException(
-        'Formato de teléfono inválido (debe cumplir formato E.164)',
-      );
-    }
+    contact.phone = validateAndNormalizeSalvadoranPhone(contact.phone);
 
     if (contact.dui) {
       const cleanDui = contact.dui.replace(/-/g, '').trim();

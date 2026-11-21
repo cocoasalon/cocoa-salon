@@ -182,7 +182,7 @@ describe('OrderPricingService', () => {
   describe('checkoutPreview', () => {
     const validCheckoutDto: any = {
       source: CheckoutSource.BUY_NOW,
-      paymentMethod: PaymentMethod.CREDIT_CARD,
+      paymentMethod: PaymentMethod.CARD,
       delivery: {
         deliveryType: DeliveryType.HOME_DELIVERY,
         departmentId: '06',
@@ -235,7 +235,7 @@ describe('OrderPricingService', () => {
       );
     });
 
-    it('debe rechazar telefono que no cumpla con estandar E.164', async () => {
+    it('debe rechazar telefono que no cumpla con estandar salvadoreno con INVALID_CONTACT_PHONE', async () => {
       const dto = {
         ...validCheckoutDto,
         contact: {
@@ -244,9 +244,49 @@ describe('OrderPricingService', () => {
         },
       };
 
-      await expect(service.checkoutPreview(dto)).rejects.toThrow(
-        BadRequestException,
-      );
+      try {
+        await service.checkoutPreview(dto);
+        fail('Debería haber lanzado BadRequestException');
+      } catch (error: any) {
+        expect(error).toBeInstanceOf(BadRequestException);
+        expect(error.getResponse()).toMatchObject({
+          code: 'INVALID_CONTACT_PHONE',
+          details: { field: 'contact.phone' },
+        });
+      }
+    });
+
+    it('debe normalizar telefono salvadoreno valido a formato canonico +503XXXXXXXX en checkoutPreview', async () => {
+      const dto = {
+        ...validCheckoutDto,
+        contact: {
+          ...validCheckoutDto.contact,
+          phone: '7123 4567',
+        },
+      };
+
+      mockVariantConfigRepo.findOne.mockResolvedValue({
+        id: 'var-uuid-1',
+        productId: 'prod-uuid-1',
+        product: {
+          id: 'prod-uuid-1',
+          commercialName: 'Monitor 4K',
+          status: ProductStatus.ACTIVE,
+          isActive: true,
+          isPublished: true,
+          deletedAt: null,
+          salePrice: 25.0,
+          inventory: { id: 'inv-uuid-1' },
+        },
+        inventoryDetail: {
+          id: 'detail-uuid-1',
+          quantity: 10,
+          stock: 10,
+        },
+      });
+
+      await service.checkoutPreview(dto);
+      expect(dto.contact.phone).toBe('+50371234567');
     });
 
     it('debe rechazar DUI con digito verificador invalido', async () => {
@@ -306,7 +346,7 @@ describe('OrderPricingService', () => {
         product: {
           id: 'prod-uuid-1',
           commercialName: 'Monitor 4K',
-          status: ProductStatus.INACTIVE,
+          status: ProductStatus.PAUSED,
           isActive: false,
           isPublished: true,
           deletedAt: null,
