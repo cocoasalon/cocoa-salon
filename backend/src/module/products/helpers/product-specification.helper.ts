@@ -4,9 +4,45 @@ import { InventoryStatus } from '../../inventory/enums/inventory-status.enum';
 
 export class ProductSpecification {
   /**
+   * Determina si un descuento está activo en base a su porcentaje y ventana temporal [startsAt, endsAt]
+   * en comparación con la fecha de referencia (o now por defecto).
+   *
+   * Regla de extremos: startsAt <= referenceDate <= endsAt
+   */
+  static isDiscountActive(
+    discount?: number | null,
+    discountStartsAt?: Date | string | null,
+    discountEndsAt?: Date | string | null,
+    referenceDate: Date = new Date(),
+  ): boolean {
+    const disc = Number(discount ?? 0);
+    if (disc <= 0) {
+      return false;
+    }
+
+    const refTime = referenceDate.getTime();
+
+    if (discountStartsAt) {
+      const startsAt = new Date(discountStartsAt);
+      if (!isNaN(startsAt.getTime()) && startsAt.getTime() > refTime) {
+        return false;
+      }
+    }
+
+    if (discountEndsAt) {
+      const endsAt = new Date(discountEndsAt);
+      if (!isNaN(endsAt.getTime()) && endsAt.getTime() < refTime) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /**
    * Calcula el precio efectivo (effectivePrice) según vigencia del descuento.
-   * Si el descuento es válido, se encuentre dentro del rango [discountStartsAt, discountEndsAt]
-   * y es > 0, se aplica: salePrice * (1 - discount / 100).
+   * Si el descuento es válido, se encuentra dentro del rango [discountStartsAt, discountEndsAt]
+   * y es > 0, se aplica: salePrice * (1 - discount / 100) redondeado a 2 decimales.
    * De lo contrario, se retorna salePrice.
    */
   static calculateEffectivePrice(
@@ -14,32 +50,17 @@ export class ProductSpecification {
     discount?: number | null,
     discountStartsAt?: Date | string | null,
     discountEndsAt?: Date | string | null,
+    referenceDate: Date = new Date(),
   ): number {
     const price = Number(salePrice ?? 0);
     const disc = Number(discount ?? 0);
 
-    if (disc <= 0) {
+    if (!this.isDiscountActive(disc, discountStartsAt, discountEndsAt, referenceDate)) {
       return price;
     }
 
-    const now = new Date();
-
-    if (discountStartsAt) {
-      const startsAt = new Date(discountStartsAt);
-      if (!isNaN(startsAt.getTime()) && startsAt > now) {
-        return price;
-      }
-    }
-
-    if (discountEndsAt) {
-      const endsAt = new Date(discountEndsAt);
-      if (!isNaN(endsAt.getTime()) && endsAt < now) {
-        return price;
-      }
-    }
-
     const effective = price * (1 - disc / 100);
-    return Number(effective.toFixed(2));
+    return Math.round((effective + Number.EPSILON) * 100) / 100;
   }
 
   /**

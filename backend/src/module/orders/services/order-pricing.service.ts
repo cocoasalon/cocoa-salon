@@ -23,6 +23,7 @@ import { ReservationStatus } from '../../inventory/enums/reservation-status.enum
 import { CHECKOUT_CONFIG } from '../config/checkout.config';
 import { hashGuestToken } from '../../../common/utils/security.util';
 import { validateAndNormalizeSalvadoranPhone } from '../utils/salvadoran-phone.validator';
+import { ProductSpecification } from '../../products/helpers/product-specification.helper';
 
 export interface PriceCalculationResult {
   salePrice: number;
@@ -55,30 +56,28 @@ export class OrderPricingService {
     quantity: number,
     referenceDate: Date = new Date(),
   ): PriceCalculationResult {
-    let isDiscountActive = false;
-    if (product.discount && product.discount > 0) {
-      const starts = product.discountStartsAt
-        ? new Date(product.discountStartsAt)
-        : null;
-      const ends = product.discountEndsAt
-        ? new Date(product.discountEndsAt)
-        : null;
-      const hasStarted = !starts || referenceDate >= starts;
-      const hasNotEnded = !ends || referenceDate <= ends;
-      if (hasStarted && hasNotEnded) {
-        isDiscountActive = true;
-      }
-    }
+    const isDiscountActive = ProductSpecification.isDiscountActive(
+      product.discount,
+      product.discountStartsAt,
+      product.discountEndsAt,
+      referenceDate,
+    );
 
     const salePrice = Number(product.salePrice);
     const discountPercentage = isDiscountActive
       ? Number(product.discount || 0)
       : 0;
-    const discountAmount = salePrice * (discountPercentage / 100);
-    const effectivePrice = Number((salePrice - discountAmount).toFixed(2));
-    const lineBaseTotal = Number((salePrice * quantity).toFixed(2));
-    const lineTotal = Number((effectivePrice * quantity).toFixed(2));
-    const lineDiscountTotal = Number((lineBaseTotal - lineTotal).toFixed(2));
+    const effectivePrice = ProductSpecification.calculateEffectivePrice(
+      salePrice,
+      product.discount,
+      product.discountStartsAt,
+      product.discountEndsAt,
+      referenceDate,
+    );
+    const discountAmount = Math.round((salePrice - effectivePrice + Number.EPSILON) * 100) / 100;
+    const lineBaseTotal = Math.round((salePrice * quantity + Number.EPSILON) * 100) / 100;
+    const lineTotal = Math.round((effectivePrice * quantity + Number.EPSILON) * 100) / 100;
+    const lineDiscountTotal = Math.round((lineBaseTotal - lineTotal + Number.EPSILON) * 100) / 100;
 
     return {
       salePrice,

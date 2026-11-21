@@ -61,34 +61,27 @@ export class ProductsService {
     discount: number | null,
     discountStartsAt?: Date | null,
     discountEndsAt?: Date | null,
+    referenceDate: Date = new Date(),
   ): number {
-    const price = Number(salePrice);
-    const disc =
-      discount !== null && discount !== undefined ? Number(discount) : 0;
-
-    if (disc === 0) {
-      return price;
-    }
-
-    if (discountStartsAt) {
-      const startsAt = new Date(discountStartsAt);
-      if (!isNaN(startsAt.getTime()) && startsAt > new Date()) {
-        return price;
-      }
-    }
+    const price = Number(salePrice ?? 0);
+    const disc = Number(discount ?? 0);
 
     if (discountEndsAt) {
       const endsAt = new Date(discountEndsAt);
-      if (!isNaN(endsAt.getTime()) && endsAt < new Date()) {
+      if (!isNaN(endsAt.getTime()) && endsAt.getTime() < referenceDate.getTime()) {
         this.logger.warn(
           `Descuento de ${disc}% expiró el ${endsAt.toISOString()} para el producto con precio $${price}`,
         );
-        return price;
       }
     }
 
-    const effectivePrice = price * (1 - disc / 100);
-    return Number(effectivePrice.toFixed(2));
+    return ProductSpecification.calculateEffectivePrice(
+      salePrice,
+      discount,
+      discountStartsAt,
+      discountEndsAt,
+      referenceDate,
+    );
   }
 
   private async getActiveReservationsMap(
