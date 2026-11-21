@@ -144,10 +144,19 @@ export class ProductsService {
     discountStartsAt?: string | Date | null,
     discountEndsAt?: string | Date | null,
   ): void {
+    if (discount !== undefined && discount !== null) {
+      const numDisc = Number(discount);
+      if (isNaN(numDisc) || numDisc < 0 || numDisc > 100) {
+        throw new BadRequestException(
+          'El porcentaje de descuento debe ser un número entre 0 y 100',
+        );
+      }
+    }
+
     const discountValue = Number(discount ?? 0);
     const hasStartDate =
-      discountStartsAt !== undefined && discountStartsAt !== null;
-    const hasEndDate = discountEndsAt !== undefined && discountEndsAt !== null;
+      discountStartsAt !== undefined && discountStartsAt !== null && discountStartsAt !== '';
+    const hasEndDate = discountEndsAt !== undefined && discountEndsAt !== null && discountEndsAt !== '';
 
     if (discountValue <= 0) {
       if (hasStartDate || hasEndDate) {
@@ -164,7 +173,7 @@ export class ProductsService {
       );
     }
 
-    const endsAt = new Date(discountEndsAt);
+    const endsAt = new Date(discountEndsAt as any);
     if (isNaN(endsAt.getTime()) || endsAt <= new Date()) {
       throw new UnprocessableEntityException(
         'La fecha de fin del descuento debe ser una fecha válida mayor a la fecha actual',
@@ -172,7 +181,7 @@ export class ProductsService {
     }
 
     if (hasStartDate) {
-      const startsAt = new Date(discountStartsAt);
+      const startsAt = new Date(discountStartsAt as any);
       if (isNaN(startsAt.getTime()) || startsAt >= endsAt) {
         throw new UnprocessableEntityException(
           'La fecha de inicio del descuento debe ser válida y anterior a la fecha de fin',
@@ -437,7 +446,9 @@ export class ProductsService {
         ),
       );
     } catch (error: any) {
-      await queryRunner.rollbackTransaction();
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
       this.logger.error(
         `Error en transacción T7-1 al crear producto: ${error.message}`,
         error.stack,
@@ -677,7 +688,9 @@ export class ProductsService {
         ),
       );
     } catch (error: any) {
-      await queryRunner.rollbackTransaction();
+      if (queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
       this.logger.error(
         `Error en transacción T7-2 al actualizar producto con ID ${id}: ${error.message}`,
         error.stack,
