@@ -34,8 +34,8 @@ async function bootstrap() {
   // Conservar ambos sitios de Render aunque CORS_ORIGINS solo incluya uno de ellos.
   const configuredOrigins = configService.get<string>('CORS_ORIGINS')?.split(',') ?? [];
   const allowedOrigins = [...new Set([
-    '', // ecommerce
-    '', // ERP
+    'https://cocoa-salon-2.onrender.com', // ecommerce
+    'https://cocoa-salon-1.onrender.com', // ERP
     ...configuredOrigins,
   ].map((origin) => origin.trim().replace(/\/+$/, '')).filter((origin) => {
     try {
