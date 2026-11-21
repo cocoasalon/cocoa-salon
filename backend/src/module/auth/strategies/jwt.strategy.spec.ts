@@ -67,6 +67,7 @@ describe('JwtStrategy (BE-EQP02-06)', () => {
     expect(result.permissions).toContain('dashboard:read');
     expect(result.permissions).not.toContain('pos:read');
     expect(result.isPrivileged).toBe(false);
+    expect(result.mustChangePassword).toBe(false);
   });
 
   it('evita suplantacion ignorando claims manipulados en payload (rol ADMIN pero BD EMPLEADO)', async () => {

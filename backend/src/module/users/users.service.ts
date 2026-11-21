@@ -22,6 +22,7 @@ import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permi
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { MailService } from '../mail/services/mail.service';
 import { ModuleCode } from './enums/module-code.enum';
+import { generateTemporaryPassword } from '../../common/utils/security.util';
 import {
   MODULE_DEFINITIONS,
   normalizeModuleCode,
@@ -71,7 +72,7 @@ export class UsersService {
       throw new ConflictException('El correo electrónico ya está registrado');
     }
 
-    const { savedUser, rawToken } = await this.dataSource.transaction(
+    const { savedUser, tempPassword } = await this.dataSource.transaction(
       async (manager) => {
         const userRepo = manager.getRepository(User);
         const roleRepo = manager.getRepository(Role);
@@ -103,8 +104,8 @@ export class UsersService {
           );
         }
 
-        const initialSeed = crypto.randomBytes(32).toString('base64');
-        const passwordHash = await bcrypt.hash(initialSeed, 10);
+        const tempPassword = generateTemporaryPassword(12);
+        const passwordHash = await bcrypt.hash(tempPassword, 10);
 
         const user = userRepo.create({
           firstName: createUserDto.firstName.trim(),
@@ -176,11 +177,12 @@ export class UsersService {
           }),
         );
 
-        return { savedUser: saved, rawToken: raw };
+        return { savedUser: saved, tempPassword };
       },
     );
 
     let invitationSent = false;
+    let deliveryStatus = 'PENDING';
     if (this.mailService) {
       const correlationId = crypto.randomUUID();
       const fullName =
@@ -190,15 +192,17 @@ export class UsersService {
       try {
         const mailResponse = await this.mailService.sendUserInvitationEmail(
           savedUser.email,
-          rawToken,
+          tempPassword,
           fullName,
           correlationId,
         );
         invitationSent = true;
+        deliveryStatus = 'SENT';
         this.logger.log(
           `[USER ONBOARDING] Invitación enviada exitosamente a ${savedUser.email} (id: ${savedUser.id}). Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
         );
       } catch (mailError: any) {
+        deliveryStatus = 'FAILED';
         this.logger.error(
           `[USER ONBOARDING FAILURE] Fallo al entregar correo de invitación a ${savedUser.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
         );
@@ -208,6 +212,7 @@ export class UsersService {
     return {
       user: savedUser,
       invitationSent,
+      deliveryStatus,
     };
   }
 
