@@ -48,15 +48,11 @@ async function bootstrap() {
   }))];
 
   app.enableCors({
-<<<<<<< HEAD
     origin: (configService.get<string>('CORS_ORIGINS')?.split(',')
       .map((origin) => origin.trim()).filter(Boolean)) || [
       'https://cocoa-salon-2.onrender.com',
       'https://cocoa-salon-1.onrender.com',
     ],
-=======
-    origin: allowedOrigins,
->>>>>>> d5ec0947785f2044ff2bdeb662ff944b1f725a72
     credentials: true,
     allowedHeaders: [
       'Content-Type',
