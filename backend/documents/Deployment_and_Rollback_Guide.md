@@ -27,7 +27,7 @@ DB_SCHEMA=public
 DB_SSL=false
 
 # Seguridad JWT
-JWT_SECRET=super_secure_production_secret_key_minimum_32_characters_for_hmac_sha256
+JWT_SECRET=super_secu<RESEND_API_KEY>
 JWT_EXPIRES_IN=24h
 
 # Puerto y Entorno

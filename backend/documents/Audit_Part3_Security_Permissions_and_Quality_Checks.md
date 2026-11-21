@@ -78,51 +78,51 @@ Se evaluó la existencia de políticas de acceso y filtros automáticos por sucu
 * **Salida de Terminal:**
 
 ```text
-> ecommerce@0.0.1 lint C:\proyectos\cocoa-salon\backend
+> ecommerce@0.0.1 lint C:\proyectos\iris-accesorios\backend
 > eslint "{src,apps,libs,test}/**/*.ts" --fix
 
-C:\proyectos\cocoa-salon\backend\src\module\permissions\permissions.service.spec.ts
+C:\proyectos\iris-accesorios\backend\src\module\permissions\permissions.service.spec.ts
   9:7  error  'repository' is assigned a value but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\products\dto\public-product-response.dto.ts
+C:\proyectos\iris-accesorios\backend\src\module\products\dto\public-product-response.dto.ts
   506:5  error  'inStock' is assigned a value but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\purchases\dto\create-purchase.dto.ts
+C:\proyectos\iris-accesorios\backend\src\module\purchases\dto\create-purchase.dto.ts
   6:3  error  'IsArray' is defined but never used         @typescript-eslint/no-unused-vars
   7:3  error  'ArrayMinSize' is defined but never used    @typescript-eslint/no-unused-vars
   8:3  error  'ValidateNested' is defined but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\purchases\dto\create-restock-purchase.dto.ts
+C:\proyectos\iris-accesorios\backend\src\module\purchases\dto\create-restock-purchase.dto.ts
   9:3  error  'ArrayMinSize' is defined but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\purchases\dto\update-purchase.dto.ts
+C:\proyectos\iris-accesorios\backend\src\module\purchases\dto\update-purchase.dto.ts
   5:3  error  'IsArray' is defined but never used         @typescript-eslint/no-unused-vars
   6:3  error  'ArrayMinSize' is defined but never used    @typescript-eslint/no-unused-vars
   7:3  error  'ValidateNested' is defined but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\purchases\purchases.service.spec.ts
+C:\proyectos\iris-accesorios\backend\src\module\purchases\purchases.service.spec.ts
     6:3   error    'BadRequestException' is defined but never used          @typescript-eslint/no-unused-vars
     7:3   error    'UnprocessableEntityException' is defined but never used @typescript-eslint/no-unused-vars
    12:10  error    'PurchaseStatus' is defined but never used               @typescript-eslint/no-unused-vars
    84:61  error    'params' is defined but never used                       @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\roles\roles.service.spec.ts
+C:\proyectos\iris-accesorios\backend\src\module\roles\roles.service.spec.ts
   16:7  error  'roleRepository' is assigned a value but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\seeders\seed.ts
+C:\proyectos\iris-accesorios\backend\src\module\seeders\seed.ts
   1:10  error  'DataSource' is defined but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\users\entities\user.entity.ts
+C:\proyectos\iris-accesorios\backend\src\module\users\entities\user.entity.ts
   10:3  error  'OneToOne' is defined but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\users\users.service.spec.ts
+C:\proyectos\iris-accesorios\backend\src\module\users\users.service.spec.ts
   13:7  error  'userRepository' is assigned a value but never used  @typescript-eslint/no-unused-vars
   14:7  error  'roleRepository' is assigned a value but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\src\module\users\users.service.ts
+C:\proyectos\iris-accesorios\backend\src\module\users\users.service.ts
   161:27  error  '_' is assigned a value but never used  @typescript-eslint/no-unused-vars
 
-C:\proyectos\cocoa-salon\backend\test\customer-profile-session.e2e-spec.ts
+C:\proyectos\iris-accesorios\backend\test\customer-profile-session.e2e-spec.ts
    18:7   error    'customersService' is assigned a value but never used                @typescript-eslint/no-unused-vars
   116:38  warning  Unsafe argument of type `any` assigned to a parameter of type `App`  @typescript-eslint/no-unsafe-argument
   147:38  warning  Unsafe argument of type `any` assigned to a parameter of type `App`  @typescript-eslint/no-unsafe-argument

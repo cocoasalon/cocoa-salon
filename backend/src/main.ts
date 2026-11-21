@@ -30,13 +30,33 @@ async function bootstrap() {
   // Prefijo global de la API
   app.setGlobalPrefix(apiPrefix);
 
-  // Configuración de CORS
+  // Normalizar los orígenes permitidos: Origin del navegador NO incluye la barra final.
+  // Conservar ambos sitios de Render aunque CORS_ORIGINS solo incluya uno de ellos.
+  const configuredOrigins = configService.get<string>('CORS_ORIGINS')?.split(',') ?? [];
+  const allowedOrigins = [...new Set([
+    '', // ecommerce
+    '', // ERP
+    ...configuredOrigins,
+  ].map((origin) => origin.trim().replace(/\/+$/, '')).filter((origin) => {
+    try {
+      const parsed = new URL(origin);
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        parsed.origin === origin;
+    } catch {
+      return false;
+    }
+  }))];
+
   app.enableCors({
+<<<<<<< HEAD
     origin: (configService.get<string>('CORS_ORIGINS')?.split(',')
       .map((origin) => origin.trim()).filter(Boolean)) || [
       'https://cocoa-salon-2.onrender.com',
       'https://cocoa-salon-1.onrender.com',
     ],
+=======
+    origin: allowedOrigins,
+>>>>>>> d5ec0947785f2044ff2bdeb662ff944b1f725a72
     credentials: true,
     allowedHeaders: [
       'Content-Type',

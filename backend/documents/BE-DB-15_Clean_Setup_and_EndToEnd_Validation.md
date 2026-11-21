@@ -54,7 +54,7 @@ Ejecución directa de la suite completa de 4 migraciones sobre la base limpia:
 
 ```text
 $ pnpm typeorm migration:run
-> ecommerce@0.0.1 typeorm C:\proyectos\cocoa-salon\backend
+> ecommerce@0.0.1 typeorm C:\proyectos\iris-accesorios\backend
 > ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js -d src/database/data-source.ts "migration:run"
 
 ◇ injected env (0) from .env
