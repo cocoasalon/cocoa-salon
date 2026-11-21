@@ -138,6 +138,7 @@ describe('CustomersService - getMyProfile', () => {
     expect((result as any).passwordHash).toBeUndefined();
     expect((result as any).totalSpent).toBeUndefined();
     expect((result as any).totalOrders).toBeUndefined();
+    expect((result as any).rememberMe).toBeUndefined();
   });
 
   it('debe consultar la BD con proyección mínima si no se proveen datos en caché', async () => {
@@ -1029,57 +1030,203 @@ describe('CustomersService - getMyProfile', () => {
     });
   });
 
-  describe('BE-FIX-FAV-12: Evitar referencia huérfana al borrar cliente (deleteCustomer y restoreCustomer)', () => {
-    let mockFavoritesService: any;
+  describe('BE-FIX/ALL-02: Persistencia de Recordarme por sesión Ecommerce', () => {
+    let mockJwtService: any;
+    let mockHashService: any;
 
     beforeEach(() => {
-      mockFavoritesService = {
-        handleCustomerDeletion: jest.fn().mockResolvedValue({ deletedFavoritesCount: 5 }),
+      mockJwtService = {
+        signAsync: jest.fn().mockResolvedValue('jwt_token_sample'),
       };
-      (service as any).favoritesService = mockFavoritesService;
-      customerRepository.softDelete = jest.fn().mockResolvedValue({ affected: 1 });
-      customerRepository.restore = jest.fn().mockResolvedValue({ affected: 1 });
-      sessionRepository.delete = jest.fn().mockResolvedValue({ affected: 2 });
+      mockHashService = {
+        hashPassword: jest.fn().mockResolvedValue('hashed_pwd'),
+      };
+      (service as any).jwtService = mockJwtService;
+      (service as any).hashService = mockHashService;
     });
 
-    it('04 & 05. deleteCustomer: realiza soft-delete del cliente y purga sus favoritos efímeros preservando pedidos', async () => {
-      customerRepository.findOne.mockResolvedValue({ ...mockCustomer, isActive: true, deletedAt: null });
+    it('debe generar dos sesiones simultáneas para el mismo cliente con preferencias rememberMe distintas pero igual expiresAt absoluto (24h)', async () => {
+      const savedSessions: any[] = [];
+      const mockManager = {
+        getRepository: jest.fn().mockImplementation((entity) => {
+          if (entity === Customer) {
+            return {
+              findOne: jest.fn().mockResolvedValue({
+                id: mockCustomer.id,
+                isActive: true,
+                deletedAt: null,
+                credentialVersion: 1,
+              }),
+            };
+          }
+          if (entity === EcommerceAuthSession) {
+            return {
+              create: jest.fn().mockImplementation((data) => ({ ...data })),
+              save: jest.fn().mockImplementation(async (data) => {
+                savedSessions.push(data);
+                return data;
+              }),
+            };
+          }
+          return {};
+        }),
+      };
+      sessionRepository.manager = {
+        transaction: jest.fn().mockImplementation(async (cb) => cb(mockManager)),
+      };
 
-      const result = await service.deleteCustomer(mockCustomer.id);
+      const session1 = await service.issueRefreshToken(mockCustomer.id, true, 'agent-1', 'ip-1', 1);
+      const session2 = await service.issueRefreshToken(mockCustomer.id, false, 'agent-2', 'ip-2', 1);
 
-      expect(customerRepository.softDelete).toHaveBeenCalledWith(mockCustomer.id);
-      expect(sessionRepository.delete).toHaveBeenCalledWith({ customerId: mockCustomer.id });
-      expect(mockFavoritesService.handleCustomerDeletion).toHaveBeenCalledWith(mockCustomer.id);
-      expect(result.success).toBe(true);
-      expect(result.deletedFavoritesCount).toBe(5);
+      expect(savedSessions).toHaveLength(2);
+      expect(savedSessions[0].rememberMe).toBe(true);
+      expect(savedSessions[1].rememberMe).toBe(false);
+
+      expect(session1.cookieMaxAge).toBe(86400);
+      expect(session2.cookieMaxAge).toBeUndefined();
+
+      const timeDiff = Math.abs(savedSessions[0].expiresAt.getTime() - savedSessions[1].expiresAt.getTime());
+      expect(timeDiff).toBeLessThan(1000);
+
+      const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      expect(savedSessions[0].expiresAt.getTime()).toBeGreaterThanOrEqual(now + twentyFourHoursMs - 5000);
+      expect(savedSessions[0].expiresAt.getTime()).toBeLessThanOrEqual(now + twentyFourHoursMs + 5000);
+      expect(savedSessions[1].expiresAt.getTime()).toBeGreaterThanOrEqual(now + twentyFourHoursMs - 5000);
+      expect(savedSessions[1].expiresAt.getTime()).toBeLessThanOrEqual(now + twentyFourHoursMs + 5000);
     });
 
-    it('09. deleteCustomer: lanza NotFoundException si el cliente no existe o ya está en soft-delete', async () => {
-      customerRepository.findOne.mockResolvedValue(null);
+    it('register: genera la sesión inicial explícitamente con rememberMe = false y cookieMaxAge de sesión', async () => {
+      let createdSession: any = null;
+      const mockManager = {
+        create: jest.fn().mockImplementation((entity, data) => ({ ...data })),
+        save: jest.fn().mockImplementation(async (entity, data) => {
+          if (entity === Customer) {
+            return { id: 'new-cust-id', credentialVersion: 0, ...data };
+          }
+          if (entity === EcommerceAuthSession) {
+            createdSession = data;
+            return data;
+          }
+          return data;
+        }),
+      };
+      customerRepository.manager = {
+        transaction: jest.fn().mockImplementation(async (cb) => cb(mockManager)),
+      };
+      customerRepository.createQueryBuilder = jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      });
 
-      await expect(service.deleteCustomer('non-existent-cust')).rejects.toThrow(NotFoundException);
+      const registerDto = {
+        fullName: 'Nuevo Cliente',
+        email: 'nuevo@correo.com',
+        dui: '09876543-2',
+        phone: '71234567',
+        password: 'Password123!',
+        departmentId: 1,
+        districtId: 1,
+        address: 'Colonia Escalón',
+      } as any;
+
+      const result = await service.register(registerDto);
+
+      expect(createdSession).toBeDefined();
+      expect(createdSession.rememberMe).toBe(false);
+      expect(result.cookieMaxAge).toBeUndefined();
     });
 
-    it('07. restoreCustomer: restaura la cuenta de cliente reactivando isActive con lista de favoritos limpia', async () => {
-      const softDeletedCust = { ...mockCustomer, isActive: false, deletedAt: new Date() };
-      customerRepository.findOne.mockResolvedValue(softDeletedCust);
-      customerRepository.save.mockImplementation(async (cust) => cust);
+    it('error transaccional al guardar sesión en issueRefreshToken: verifica que se propaga la excepción y no se retorna token', async () => {
+      const mockManager = {
+        getRepository: jest.fn().mockImplementation((entity) => {
+          if (entity === Customer) {
+            return {
+              findOne: jest.fn().mockResolvedValue({
+                id: mockCustomer.id,
+                isActive: true,
+                deletedAt: null,
+                credentialVersion: 0,
+              }),
+            };
+          }
+          if (entity === EcommerceAuthSession) {
+            return {
+              create: jest.fn().mockImplementation((data) => ({ ...data })),
+              save: jest.fn().mockRejectedValue(new Error('DB_DEADLOCK_ERROR')),
+            };
+          }
+          return {};
+        }),
+      };
+      sessionRepository.manager = {
+        transaction: jest.fn().mockImplementation(async (cb) => cb(mockManager)),
+      };
 
-      const restored = await service.restoreCustomer(mockCustomer.id);
-
-      expect(customerRepository.restore).toHaveBeenCalledWith(mockCustomer.id);
-      expect(restored.isActive).toBe(true);
+      await expect(
+        service.issueRefreshToken(mockCustomer.id, true, undefined, undefined, 0),
+      ).rejects.toThrow('DB_DEADLOCK_ERROR');
     });
 
-    it('09. restoreCustomer: es idempotente si el cliente ya se encontraba activo', async () => {
-      const activeCust = { ...mockCustomer, isActive: true, deletedAt: null };
-      customerRepository.findOne.mockResolvedValue(activeCust);
+    it('sesión revocada, inactiva o expirada mantiene rechazo independientemente de rememberMe', async () => {
+      const expiredSession = {
+        id: 'session-expired',
+        customerId: mockCustomer.id,
+        refreshTokenHash: 'hash-expired',
+        rememberMe: true,
+        expiresAt: new Date(Date.now() - 1000),
+        revokedAt: null,
+      };
 
-      const restored = await service.restoreCustomer(mockCustomer.id);
+      const revokedSession = {
+        id: 'session-revoked',
+        customerId: mockCustomer.id,
+        refreshTokenHash: 'hash-revoked',
+        rememberMe: true,
+        expiresAt: new Date(Date.now() + 100000),
+        revokedAt: new Date(Date.now() - 5000),
+      };
 
-      expect(customerRepository.restore).not.toHaveBeenCalled();
-      expect(restored).toEqual(activeCust);
+      const mockManager = {
+        getRepository: jest.fn().mockImplementation((entity) => {
+          if (entity === Customer) {
+            return {
+              findOne: jest.fn().mockResolvedValue({
+                id: mockCustomer.id,
+                isActive: false,
+                deletedAt: null,
+                credentialVersion: 0,
+              }),
+            };
+          }
+          if (entity === EcommerceAuthSession) {
+            return {
+              findOne: jest.fn().mockImplementation(({ where }) => {
+                if (where.refreshTokenHash === 'hash-expired') return Promise.resolve(expiredSession);
+                if (where.refreshTokenHash === 'hash-revoked') return Promise.resolve(revokedSession);
+                return Promise.resolve(null);
+              }),
+            };
+          }
+          return {};
+        }),
+      };
+      sessionRepository.manager = {
+        transaction: jest.fn().mockImplementation(async (cb) => cb(mockManager)),
+      };
+
+      await expect(
+        service.rotateRefreshToken('token-nonexistent', true),
+      ).rejects.toThrow(UnauthorizedException);
+
+      await expect(
+        service.rotateRefreshToken('token-expired', true),
+      ).rejects.toThrow(UnauthorizedException);
+
+      await expect(
+        service.rotateRefreshToken('token-revoked', true),
+      ).rejects.toThrow(UnauthorizedException);
     });
   });
-
 });

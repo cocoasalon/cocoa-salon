@@ -35,6 +35,9 @@ export class EcommerceAuthSession {
   })
   refreshTokenHash!: string;
 
+  @Column({ name: 'remember_me', type: 'boolean', default: false, nullable: false })
+  rememberMe!: boolean;
+
   @Column({ name: 'expires_at', type: 'timestamptz', nullable: false })
   expiresAt!: Date;
 

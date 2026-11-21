@@ -41,6 +41,127 @@ describe('EcommerceAuthController - Logout & Identity', () => {
     controller = module.get<EcommerceAuthController>(EcommerceAuthController);
   });
 
+  describe('POST /ecommerce/auth/login', () => {
+    it('debe propagar rememberMe: true a issueRefreshToken y configurar cookieMaxAge', async () => {
+      const mockReq = { ip: '192.168.1.1' } as any;
+      const mockRes = {} as any;
+      const loginDto = {
+        email: 'carlos.gomez@correo.com',
+        password: 'Password123!',
+        rememberMe: true,
+      };
+
+      const mockCustomer = {
+        id: 'cust-123',
+        fullName: 'Carlos Gomez',
+        email: 'carlos.gomez@correo.com',
+        phone: '+50371234567',
+        dui: '01234567-8',
+        credentialVersion: 2,
+        isActive: true,
+      };
+
+      service.validateCredentials.mockResolvedValue(mockCustomer);
+      service.generateAccessToken.mockResolvedValue('access_token_jwt');
+      service.issueRefreshToken.mockResolvedValue({
+        rawToken: 'refresh_token_jwt',
+        cookieMaxAge: 86400,
+      });
+
+      const result = await controller.login(loginDto, mockReq, 'Chrome', mockRes);
+
+      expect(service.validateCredentials).toHaveBeenCalledWith(
+        loginDto.email,
+        loginDto.password,
+      );
+      expect(service.issueRefreshToken).toHaveBeenCalledWith(
+        mockCustomer.id,
+        true,
+        'Chrome',
+        expect.any(String),
+        2,
+      );
+      expect(service.setRefreshTokenCookie).toHaveBeenCalledWith(
+        mockRes,
+        'refresh_token_jwt',
+        86400,
+      );
+      expect(result.data.customer).not.toHaveProperty('rememberMe');
+      expect(result.data.customer).not.toHaveProperty('passwordHash');
+    });
+
+    it('debe propagar rememberMe: false a issueRefreshToken y configurar cookieMaxAge de sesión', async () => {
+      const mockReq = { ip: '192.168.1.1' } as any;
+      const mockRes = {} as any;
+      const loginDto = {
+        email: 'carlos.gomez@correo.com',
+        password: 'Password123!',
+        rememberMe: false,
+      };
+
+      const mockCustomer = {
+        id: 'cust-123',
+        fullName: 'Carlos Gomez',
+        email: 'carlos.gomez@correo.com',
+        phone: '+50371234567',
+        dui: '01234567-8',
+        credentialVersion: 0,
+        isActive: true,
+      };
+
+      service.validateCredentials.mockResolvedValue(mockCustomer);
+      service.generateAccessToken.mockResolvedValue('access_token_jwt');
+      service.issueRefreshToken.mockResolvedValue({
+        rawToken: 'refresh_token_jwt',
+        cookieMaxAge: undefined,
+      });
+
+      const result = await controller.login(loginDto, mockReq, 'Chrome', mockRes);
+
+      expect(service.issueRefreshToken).toHaveBeenCalledWith(
+        mockCustomer.id,
+        false,
+        'Chrome',
+        expect.any(String),
+        0,
+      );
+      expect(service.setRefreshTokenCookie).toHaveBeenCalledWith(
+        mockRes,
+        'refresh_token_jwt',
+        undefined,
+      );
+      expect(result.data.customer).not.toHaveProperty('rememberMe');
+    });
+
+    it('error transaccional al emitir refresh token no emite cookie y propaga la excepción', async () => {
+      const mockReq = { ip: '192.168.1.1' } as any;
+      const mockRes = {} as any;
+      const loginDto = {
+        email: 'carlos.gomez@correo.com',
+        password: 'Password123!',
+        rememberMe: true,
+      };
+
+      const mockCustomer = {
+        id: 'cust-123',
+        fullName: 'Carlos Gomez',
+        email: 'carlos.gomez@correo.com',
+        credentialVersion: 0,
+        isActive: true,
+      };
+
+      service.validateCredentials.mockResolvedValue(mockCustomer);
+      service.generateAccessToken.mockResolvedValue('access_token_jwt');
+      service.issueRefreshToken.mockRejectedValue(new Error('TRANSACTION_FAILED'));
+
+      await expect(
+        controller.login(loginDto, mockReq, 'Chrome', mockRes),
+      ).rejects.toThrow('TRANSACTION_FAILED');
+
+      expect(service.setRefreshTokenCookie).not.toHaveBeenCalled();
+    });
+  });
+
   describe('POST /ecommerce/auth/logout', () => {
     it('debe revocar la sesión y limpiar la cookie cuando viene en req.cookies', async () => {
       const mockReq = {
@@ -145,7 +266,6 @@ describe('EcommerceAuthController - Logout & Identity', () => {
 
       expect(service.rotateRefreshToken).toHaveBeenCalledWith(
         'valid_refresh_cookie_value',
-        true,
       );
       expect(service.findOne).toHaveBeenCalledWith('cust-123');
       expect(service.generateAccessToken).toHaveBeenCalledWith(
@@ -196,7 +316,6 @@ describe('EcommerceAuthController - Logout & Identity', () => {
 
       expect(service.rotateRefreshToken).toHaveBeenCalledWith(
         'body_refresh_token_value',
-        true,
       );
       expect(result.data.accessToken).toBe('access_token_body_fallback');
     });
