@@ -386,5 +386,67 @@ describe('EcommerceAuthController - Logout & Identity', () => {
         expect(error.getResponse().code).toBe('ACCOUNT_DISABLED');
       }
     });
+
+    it('debe configurar cookie sin Max-Age cuando rotateRefreshToken retorna cookieMaxAge: undefined (rememberMe: false)', async () => {
+      const mockReq = {
+        cookies: {
+          [REFRESH_TOKEN_COOKIE_NAME]: 'valid_session_cookie_value',
+        },
+      } as any;
+      const mockRes = {} as any;
+
+      service.rotateRefreshToken.mockResolvedValue({
+        rawToken: 'rotated_session_token',
+        cookieMaxAge: undefined,
+        customerId: 'cust-123',
+      });
+      service.findOne.mockResolvedValue({
+        id: 'cust-123',
+        isActive: true,
+      });
+      service.generateAccessToken.mockResolvedValue('access_token_session');
+
+      const result = await controller.refresh(mockReq, mockRes);
+
+      expect(service.rotateRefreshToken).toHaveBeenCalledWith(
+        'valid_session_cookie_value',
+      );
+      expect(service.setRefreshTokenCookie).toHaveBeenCalledWith(
+        mockRes,
+        'rotated_session_token',
+        undefined,
+      );
+      expect(result.data.accessToken).toBe('access_token_session');
+    });
+
+    it('debe limpiar cookie y lanzar 401 si credentialVersion cambió en la cuenta del cliente', async () => {
+      const mockReq = {
+        cookies: {
+          [REFRESH_TOKEN_COOKIE_NAME]: 'valid_token_stale_version',
+        },
+      } as any;
+      const mockRes = {} as any;
+
+      service.rotateRefreshToken.mockResolvedValue({
+        rawToken: 'rotated_token',
+        cookieMaxAge: 86400,
+        customerId: 'cust-123',
+        credentialVersion: 1, // La sesión esperaba versión 1
+      });
+      service.findOne.mockResolvedValue({
+        id: 'cust-123',
+        isActive: true,
+        credentialVersion: 2, // El cliente ahora tiene versión 2 (cambio de password)
+      });
+
+      try {
+        await controller.refresh(mockReq, mockRes);
+        fail('Se esperaba que lanzara UnauthorizedException');
+      } catch (error: any) {
+        expect(service.clearRefreshTokenCookie).toHaveBeenCalledWith(mockRes);
+        expect(error.getStatus()).toBe(401);
+        expect(error.getResponse().code).toBe('ACCOUNT_DISABLED');
+      }
+    });
   });
 });

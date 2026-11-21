@@ -953,7 +953,6 @@ export class CustomersService {
    */
   async rotateRefreshToken(
     currentRefreshToken: string,
-    rememberMe?: boolean,
   ): Promise<{ rawToken: string; cookieMaxAge: number | undefined; customerId: string; credentialVersion: number }> {
     const currentHash = hashToken(currentRefreshToken);
     const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET') ||
@@ -985,9 +984,13 @@ export class CustomersService {
       session.refreshTokenHash = hashToken(rawToken);
       session.lastUsedAt = new Date();
       await manager.getRepository(EcommerceAuthSession).save(session);
-      const effectiveRememberMe = rememberMe !== undefined ? rememberMe : Boolean(session.rememberMe);
-      return { rawToken, customerId: session.customerId, credentialVersion: customer.credentialVersion ?? 0,
-        cookieMaxAge: effectiveRememberMe ? Math.min(COOKIE_TTL_LONG_SECONDS, remainingSeconds) : COOKIE_TTL_SHORT };
+      const effectiveRememberMe = Boolean(session.rememberMe);
+      return {
+        rawToken,
+        customerId: session.customerId,
+        credentialVersion: customer.credentialVersion ?? 0,
+        cookieMaxAge: effectiveRememberMe ? remainingSeconds : COOKIE_TTL_SHORT,
+      };
     });
   }
 
