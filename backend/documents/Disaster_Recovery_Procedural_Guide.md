@@ -103,7 +103,7 @@ El equipo de Release Management declaró alerta Sev-1 y activó la restauración
      --verbose \
      --clean \
      --if-exists \
-     "C:\proyectos\cocoa-salon\backups\ecom_dev_full_v1.0.0_20261005_195841.dump"
+     "C:\proyectos\iris-accesorios\backups\ecom_dev_full_v1.0.0_20261005_195841.dump"
    ```
 
 ---
