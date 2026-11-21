@@ -23,6 +23,7 @@ describe('UsersService', () => {
     innerJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     getCount: jest.fn(),
+    getOne: jest.fn(),
   };
 
   const mockUserRepository = {
@@ -231,6 +232,38 @@ describe('UsersService', () => {
           firstName: 'John',
           lastName: 'Doe',
           email: 'john@example.com',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe validar y rechazar username duplicado case-insensitive (Fernando vs fernando)', async () => {
+      mockUserRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue({ id: 'existing-user', username: 'fernando' });
+
+      await expect(
+        service.create({
+          firstName: 'Fernando',
+          lastName: 'Pérez',
+          email: 'fernando2@example.com',
+          username: 'FERNANDO',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe manejar violación de constraint 23505 en PostgreSQL ante inserciones concurrentes', async () => {
+      mockUserRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue(null);
+      mockRoleRepository.findBy.mockResolvedValue([{ id: 'role-uuid', name: 'CLIENTE' }]);
+      mockUserRepository.save.mockRejectedValueOnce({ code: '23505', message: 'duplicate key value violates unique constraint' });
+
+      await expect(
+        service.create({
+          firstName: 'Fernando',
+          lastName: 'Pérez',
+          email: 'fernando@example.com',
+          username: 'fernando',
           roleIds: ['role-uuid'],
         }),
       ).rejects.toThrow(ConflictException);

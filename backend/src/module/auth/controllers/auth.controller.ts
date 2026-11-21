@@ -66,9 +66,9 @@ export class AuthController {
   }
 
   @ApiOperation({
-    summary: 'Iniciar sesión de usuario con credenciales (LocalStrategy)',
+    summary: 'Iniciar sesión de colaborador ERP con username y contraseña',
     description:
-      'Valida credenciales utilizando LocalStrategy. Retorna 200 con tokens y el flag mustChangePassword. Retorna 401 si las credenciales son inválidas y 423 si la cuenta está bloqueada.',
+      'Valida credenciales de colaborador ERP utilizando LocalStrategy contra username (insensible a mayúsculas). Retorna 200 con tokens y el flag mustChangePassword. Retorna 400 por datos malformados, 401 si las credenciales son inválidas y 423 si la cuenta está bloqueada.',
   })
   @ApiBody({ type: LoginDto })
   @ApiResponse({
@@ -88,7 +88,8 @@ export class AuthController {
             },
             nombre: { type: 'string', example: 'Juan Pérez' },
             email: { type: 'string', example: 'juan@example.com' },
-            rol: { type: 'string', example: 'cliente' },
+            username: { type: 'string', example: 'juan.perez' },
+            rol: { type: 'string', example: 'ADMIN' },
             mustChangePassword: { type: 'boolean', example: false },
           },
         },
@@ -96,6 +97,10 @@ export class AuthController {
         must_change_password: { type: 'boolean', example: false },
       },
     },
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Solicitud incorrecta: formato de username o contraseña inválido',
   })
   @ApiResponse({
     status: 401,
@@ -132,6 +137,7 @@ export class AuthController {
         id: user.id,
         nombre,
         email: user.email,
+        username: user.username,
         rol,
         mustChangePassword: user.mustChangePassword,
       },

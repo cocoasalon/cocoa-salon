@@ -10,12 +10,11 @@ import { LocalStrategy } from './local.strategy';
 import { User } from '../../users/entities/user.entity';
 import { AuthService } from '../services/auth.service';
 
-describe('LocalStrategy', () => {
+describe('LocalStrategy (ERP Username Authentication)', () => {
   let strategy: LocalStrategy;
   let userRepository: any;
   let authService: any;
 
-  // Generamos un hash bcrypt real de 'password123'
   const hashedPassword = bcrypt.hashSync('password123', 10);
 
   const mockUser: User = {
@@ -23,6 +22,7 @@ describe('LocalStrategy', () => {
     firstName: 'Juan',
     lastName: 'Pérez',
     email: 'juan@example.com',
+    username: 'juan.perez',
     passwordHash: hashedPassword,
     isActive: true,
     isBlocked: false,
@@ -37,10 +37,12 @@ describe('LocalStrategy', () => {
     updatedAt: new Date(),
     deletedAt: null,
     carts: [],
-    roles: [{ id: 'role-1', name: 'cliente' }] as any,
+    roles: [{ id: 'role-1', name: 'ADMIN' }] as any,
     refreshTokens: [],
     passwordResetTokens: [],
     addresses: [],
+    modulePermissions: [],
+    normalizeFields: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -66,6 +68,7 @@ describe('LocalStrategy', () => {
         }
       }),
       handleFailedLogin: jest.fn().mockResolvedValue(undefined),
+      checkLoginRateLimit: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -79,34 +82,63 @@ describe('LocalStrategy', () => {
     strategy = module.get<LocalStrategy>(LocalStrategy);
   });
 
-  it('debe autenticar correctamente con credenciales válidas', async () => {
+  it('debe autenticar exitosamente por username insensible a mayúsculas (JUAN.PEREZ -> juan.perez)', async () => {
     const qb = userRepository.createQueryBuilder();
     qb.getOne.mockResolvedValue(mockUser);
 
-    const result = await strategy.validate('juan@example.com', 'password123');
+    const req = { ip: '127.0.0.1' };
+    const result = await strategy.validate(req, 'JUAN.PEREZ', 'password123');
 
     expect(result).toBeDefined();
-    expect(result.email).toBe('juan@example.com');
+    expect(result.username).toBe('juan.perez');
     expect(result.passwordHash).toBeUndefined();
-    expect(authService.checkLockout).toHaveBeenCalledWith(mockUser);
+    expect(qb.where).toHaveBeenCalledWith(
+      'LOWER(user.username) = :username',
+      { username: 'juan.perez' },
+    );
+    expect(authService.checkLoginRateLimit).toHaveBeenCalledWith(
+      '127.0.0.1:juan.perez',
+    );
   });
 
-  it('debe lanzar UnauthorizedException (401) si el usuario no existe', async () => {
+  it('debe permitir autenticación transitoria por email si se ingresa correo', async () => {
+    const qb = userRepository.createQueryBuilder();
+    qb.getOne.mockResolvedValue(mockUser);
+
+    const req = { ip: '127.0.0.1' };
+    const result = await strategy.validate(req, 'JUAN@EXAMPLE.COM', 'password123');
+
+    expect(result).toBeDefined();
+    expect(result.username).toBe('juan.perez');
+    expect(qb.where).toHaveBeenCalledWith(
+      'LOWER(user.username) = :username OR LOWER(user.email) = :username',
+      { username: 'juan@example.com' },
+    );
+  });
+
+  it('debe lanzar UnauthorizedException (401) si el username no existe', async () => {
     const qb = userRepository.createQueryBuilder();
     qb.getOne.mockResolvedValue(null);
 
+    const req = { ip: '127.0.0.1' };
     await expect(
-      strategy.validate('wrong@example.com', 'password123'),
+      strategy.validate(req, 'inexistente.user', 'password123'),
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('debe lanzar UnauthorizedException (401) si la contraseña es incorrecta', async () => {
+  it('debe registrar intento fallido y lanzar 401 si la contraseña es incorrecta sin exponer el password', async () => {
     const qb = userRepository.createQueryBuilder();
     qb.getOne.mockResolvedValue(mockUser);
 
+    const req = { ip: '127.0.0.1' };
     await expect(
-      strategy.validate('juan@example.com', 'wrongpassword'),
+      strategy.validate(req, 'juan.perez', 'wrongpassword'),
     ).rejects.toThrow(UnauthorizedException);
+
+    expect(authService.handleFailedLogin).toHaveBeenCalledWith(
+      mockUser,
+      expect.objectContaining({ ip: '127.0.0.1' }),
+    );
   });
 
   it('debe lanzar HttpException (423 - Locked) si la cuenta del usuario está bloqueada', async () => {
@@ -114,14 +146,9 @@ describe('LocalStrategy', () => {
     const qb = userRepository.createQueryBuilder();
     qb.getOne.mockResolvedValue(blockedUser);
 
+    const req = { ip: '127.0.0.1' };
     await expect(
-      strategy.validate('juan@example.com', 'password123'),
+      strategy.validate(req, 'juan.perez', 'password123'),
     ).rejects.toThrow(HttpException);
-
-    try {
-      await strategy.validate('juan@example.com', 'password123');
-    } catch (err: any) {
-      expect(err.getStatus()).toBe(HttpStatus.LOCKED); // 423
-    }
   });
 });

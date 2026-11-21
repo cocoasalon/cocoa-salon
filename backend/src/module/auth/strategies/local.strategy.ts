@@ -6,6 +6,7 @@ import { Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { User } from '../../users/entities/user.entity';
 import { AuthService } from '../services/auth.service';
+import { normalizeUsername } from '../../../common/utils/username.util';
 
 @Injectable()
 export class LocalStrategy extends PassportStrategy(Strategy) {
@@ -15,25 +16,64 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
     private readonly authService: AuthService,
   ) {
     super({
-      usernameField: 'email',
+      usernameField: 'username',
+      passReqToCallback: true,
     });
   }
 
-  async validate(email: string, password: string, req?: any): Promise<any> {
-    if (typeof this.authService.checkLoginRateLimit === 'function' && email) {
-      const normalizedEmail = (email || '').trim().toLowerCase();
-      const ip = req?.ip || req?.headers?.['x-forwarded-for'] || 'local';
-      this.authService.checkLoginRateLimit(`${ip}:${normalizedEmail}`);
+  async validate(
+    reqOrUsername: any,
+    usernameOrPassword: string,
+    maybePassword?: string,
+  ): Promise<any> {
+    let req: any;
+    let username: string;
+    let password: string;
+
+    if (typeof maybePassword === 'string') {
+      // Llamada desde passport con passReqToCallback: true -> (req, username, password)
+      req = reqOrUsername;
+      username = usernameOrPassword;
+      password = maybePassword;
+    } else {
+      // Llamada directa en tests estilo validate(username, password)
+      req = typeof reqOrUsername === 'object' && reqOrUsername !== null && !reqOrUsername.trim ? reqOrUsername : null;
+      username = typeof reqOrUsername === 'string' ? reqOrUsername : usernameOrPassword;
+      password = typeof reqOrUsername === 'string' ? usernameOrPassword : '';
     }
 
-    const user = await this.userRepository
+    const rawUsername = username || req?.body?.username || req?.body?.email;
+    const normalizedUsername = normalizeUsername(rawUsername);
+
+    if (
+      typeof this.authService.checkLoginRateLimit === 'function' &&
+      normalizedUsername
+    ) {
+      const ip = req?.ip || req?.headers?.['x-forwarded-for'] || 'local';
+      this.authService.checkLoginRateLimit(`${ip}:${normalizedUsername}`);
+    }
+
+    // Búsqueda por username insensible a mayúsculas: LOWER(user.username) = :username
+    // Soporte transitorio de compatibilidad: si contiene '@', permite buscar también por email
+    const query = this.userRepository
       .createQueryBuilder('user')
       .leftJoinAndSelect('user.roles', 'roles')
-      .addSelect('user.password_hash')
-      .where('user.email = :email', { email })
-      .getOne();
+      .addSelect('user.password_hash');
 
-    if (user) {
+    if (normalizedUsername.includes('@')) {
+      query.where(
+        'LOWER(user.username) = :username OR LOWER(user.email) = :username',
+        { username: normalizedUsername },
+      );
+    } else {
+      query.where('LOWER(user.username) = :username', {
+        username: normalizedUsername,
+      });
+    }
+
+    const user = await query.getOne();
+
+    if (user && password && user.passwordHash) {
       this.authService.checkLockout(user);
 
       const isPasswordMatching = await bcrypt.compare(

@@ -25,6 +25,9 @@ export class UserResponseDto {
   email!: string;
 
   @Expose()
+  username!: string;
+
+  @Expose()
   phone?: string | null;
 
   @Expose()

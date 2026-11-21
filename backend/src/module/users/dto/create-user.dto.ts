@@ -44,6 +44,22 @@ export class CreateUserDto {
 
   @ApiPropertyOptional({
     description:
+      'Nombre de usuario único para inicio de sesión en el ERP (3 a 30 caracteres alfanuméricos, punto, guion o guion bajo). Si se omite, se deriva del email.',
+    example: 'juan.perez',
+  })
+  @IsOptional()
+  @IsString({ message: 'El nombre de usuario debe ser una cadena de texto' })
+  @Matches(/^[a-z0-9._-]{3,30}$/, {
+    message:
+      'El nombre de usuario debe tener entre 3 y 30 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
+  })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.toLowerCase().trim() : value,
+  )
+  username?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Teléfono de contacto del usuario en formato nacional o internacional E.164',
     example: '+503 7123-4567',
   })
