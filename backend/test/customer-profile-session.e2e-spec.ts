@@ -6,6 +6,8 @@ import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { CustomersService } from '../src/module/customers/customers.service';
 import { LocationsService } from '../src/module/locations/locations.service';
+import { LegalAcceptanceService } from '../src/module/legal/services/legal-acceptance.service';
+import { LegalDocType } from '../src/module/legal/dto/legal-acceptance.dto';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -17,6 +19,7 @@ describe('Customer Profile & Session Flow (e2e)', () => {
   let app: INestApplication;
   let customersService: CustomersService;
   let locationsService: LocationsService;
+  let legalService: LegalAcceptanceService;
   let jwtService: JwtService;
   let configService: ConfigService;
 
@@ -49,6 +52,7 @@ describe('Customer Profile & Session Flow (e2e)', () => {
 
     customersService = app.get(CustomersService);
     locationsService = app.get(LocationsService);
+    legalService = app.get(LegalAcceptanceService);
     jwtService = app.get(JwtService);
     configService = app.get(ConfigService);
 
@@ -101,6 +105,8 @@ describe('Customer Profile & Session Flow (e2e)', () => {
       expect(districts.length).toBeGreaterThan(0);
       const districtId = districts[0].id;
 
+      const currentLegal = await legalService.getCurrentVersions();
+
       const registerDto = {
         fullName: 'Carlos E2E Gómez',
         email: testEmail,
@@ -111,6 +117,18 @@ describe('Customer Profile & Session Flow (e2e)', () => {
         districtId,
         city: 'San Salvador',
         address: 'Colonia Escalón, Calle El Mirador #123',
+        legalAcceptances: [
+          {
+            type: LegalDocType.TERMS,
+            versionId: currentLegal.TERMS.versionId,
+            accepted: true,
+          },
+          {
+            type: LegalDocType.PRIVACY,
+            versionId: currentLegal.PRIVACY.versionId,
+            accepted: true,
+          },
+        ],
       };
 
       const response = await request(app.getHttpServer())

@@ -67,6 +67,7 @@ const POS_PERMISSIONS: readonly string[] = Object.freeze([
   'pos:access',
   'pos.products.read',
   'pos:checkout',
+  'pos.discounts.apply',
   'sales:create',
   'pos.sales.create',
   'pos:manage_services',

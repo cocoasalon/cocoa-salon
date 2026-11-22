@@ -94,6 +94,7 @@ describe('Dashboard Complete Automated TDD Suite (DASH-001 to DASH-020) (e2e)', 
       lockedUntil: null,
       tokenVersion: 1,
       branchId: BRANCH_CENTRAL.id,
+      modulePermissions: [{ moduleCode: 'DASHBOARD' }],
       roles: [
         {
           id: 'role-manager',
@@ -124,6 +125,7 @@ describe('Dashboard Complete Automated TDD Suite (DASH-001 to DASH-020) (e2e)', 
       lockedUntil: null,
       tokenVersion: 1,
       branchId: BRANCH_CENTRAL.id,
+      modulePermissions: [{ moduleCode: 'POS' }],
       roles: [
         {
           id: 'role-cajero',
