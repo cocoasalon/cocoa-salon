@@ -134,6 +134,7 @@ describe('Dashboard & Analytics Security & Read-Only Integrity (e2e)', () => {
       isBlocked: false,
       lockedUntil: null,
       tokenVersion: 1,
+      modulePermissions: [{ moduleCode: 'DASHBOARD' }],
       roles: [
         {
           id: 'role-admin',
@@ -163,6 +164,7 @@ describe('Dashboard & Analytics Security & Read-Only Integrity (e2e)', () => {
       isBlocked: false,
       lockedUntil: null,
       tokenVersion: 1,
+      modulePermissions: [{ moduleCode: 'DASHBOARD' }],
       roles: [
         {
           id: 'role-manager',
@@ -192,6 +194,7 @@ describe('Dashboard & Analytics Security & Read-Only Integrity (e2e)', () => {
       isBlocked: false,
       lockedUntil: null,
       tokenVersion: 1,
+      modulePermissions: [{ moduleCode: 'PRODUCTS' }],
       roles: [
         {
           id: 'role-viewer',

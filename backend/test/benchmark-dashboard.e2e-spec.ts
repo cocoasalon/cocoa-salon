@@ -302,6 +302,23 @@ describe('Dashboard Performance Benchmarking & p95 SLA Verification (Load Test)'
         },
       }),
     ),
+    toSalesChannelsDto: jest.fn().mockImplementation((consolidated) => ({
+      online: {
+        revenue: parseFloat(consolidated.online.netRevenue),
+        salesCount: consolidated.online.salesCount,
+        percentageOfTotal: consolidated.online.percentageOfTotal,
+      },
+      pos: {
+        revenue: parseFloat(consolidated.pos.netRevenue),
+        salesCount: consolidated.pos.salesCount,
+        percentageOfTotal: consolidated.pos.percentageOfTotal,
+      },
+      unknown: {
+        revenue: parseFloat(consolidated.unknown.netRevenue),
+        salesCount: consolidated.unknown.salesCount,
+        percentageOfTotal: consolidated.unknown.percentageOfTotal,
+      },
+    })),
   };
 
   const mockTopProductsRepo = {
