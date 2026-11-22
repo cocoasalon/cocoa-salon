@@ -4,6 +4,8 @@ import { Product } from '../entities/product.entity';
 import { ProductStatus } from '../enums/product-status.enum';
 import { InventoryAvailabilityService } from '../../inventory/services/inventory-availability.service';
 
+import { ProductSpecification } from '../helpers/product-specification.helper';
+
 export function calculateStockStatus(stock: number, minStock: number): string {
   return InventoryAvailabilityService.calculateAvailabilityStatus(
     stock,
@@ -158,25 +160,12 @@ export class ProductResponseDto {
     if (calculatedEffectivePrice !== undefined) {
       dto.effectivePrice = calculatedEffectivePrice;
     } else {
-      const salePriceNum = Number(product.salePrice);
-      const discountNum =
-        product.discount !== null && product.discount !== undefined
-          ? Number(product.discount)
-          : 0;
-
-      const hasNotStarted =
-        product.discountStartsAt &&
-        new Date(product.discountStartsAt) > new Date();
-      const isExpired =
-        product.discountEndsAt && new Date(product.discountEndsAt) < new Date();
-
-      if (discountNum > 0 && !hasNotStarted && !isExpired) {
-        dto.effectivePrice = Number(
-          (salePriceNum * (1 - discountNum / 100)).toFixed(2),
-        );
-      } else {
-        dto.effectivePrice = salePriceNum;
-      }
+      dto.effectivePrice = ProductSpecification.calculateEffectivePrice(
+        product.salePrice,
+        product.discount,
+        product.discountStartsAt,
+        product.discountEndsAt,
+      );
     }
 
     dto.discountStartsAt = product.discountStartsAt ?? null;

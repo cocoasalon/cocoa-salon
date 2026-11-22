@@ -12,6 +12,8 @@ describe('HeroBannerPublicController (*.spec.ts)', () => {
       id: '550e8400-e29b-41d4-a716-446655440001',
       link: '/promociones',
       position: 1,
+      desktopImageUrl: 'http://localhost:3000/uploads/hero1.webp',
+      mobileImageUrl: 'http://localhost:3000/uploads/hero1-mobile.webp',
       image: {
         publicUrl: 'http://localhost:3000/uploads/hero1.webp',
         alt: 'Banner 1',
@@ -23,6 +25,8 @@ describe('HeroBannerPublicController (*.spec.ts)', () => {
       id: '550e8400-e29b-41d4-a716-446655440002',
       link: null,
       position: 2,
+      desktopImageUrl: 'http://localhost:3000/uploads/hero2.webp',
+      mobileImageUrl: 'http://localhost:3000/uploads/hero2.webp',
       image: {
         publicUrl: 'http://localhost:3000/uploads/hero2.webp',
         alt: 'Hero banner',
@@ -52,10 +56,15 @@ describe('HeroBannerPublicController (*.spec.ts)', () => {
     );
   });
 
-  describe('Seguridad Pública', () => {
+  describe('Seguridad Pública y Cabeceras', () => {
     it('no debe tener guardias de autenticación a nivel de controlador', () => {
       const guards = Reflect.getMetadata('__guards__', HeroBannerPublicController);
       expect(guards).toBeUndefined();
+    });
+
+    it('debe tener configurada la ruta pública doble para soportar GET /content/home/hero-banners', () => {
+      const path = Reflect.getMetadata('path', HeroBannerPublicController);
+      expect(path).toEqual(['public/content/home/hero-banners', 'content/home/hero-banners']);
     });
   });
 

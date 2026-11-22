@@ -36,7 +36,7 @@ export class ContentHeroBannerRepository {
         deletedAt: IsNull(),
       },
       relations: { imageAsset: true, mobileImageAsset: true },
-      order: { position: 'ASC' },
+      order: { position: 'ASC', createdAt: 'ASC' },
     });
   }
 

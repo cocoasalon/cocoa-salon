@@ -62,6 +62,7 @@ import { LegalAcceptanceService } from '../legal/services/legal-acceptance.servi
 import { FindAdminOrdersQueryDto } from './dto/find-admin-orders-query.dto';
 import { syncInventoryStockAndProduct } from '../inventory/helpers/sync-inventory-stock.helper';
 import { maskSensitiveText } from './utils/pii-masking.util';
+import { validateAndNormalizeSalvadoranPhone } from './utils/salvadoran-phone.validator';
 import { OrderPricingService } from './services/order-pricing.service';
 import { OrderInventoryCoordinatorService } from './services/order-inventory-coordinator.service';
 import { OrderStateTransitionService } from './services/order-state-transition.service';
@@ -718,13 +719,8 @@ export class OrdersService {
       );
     }
 
-    const phoneClean = contact.phone.trim().replace(/[^\d+]/g, '');
-    const phoneRegex = /^\+?[1-9]\d{1,14}$/;
-    if (!phoneRegex.test(phoneClean)) {
-      throw new BadRequestException(
-        'Formato de teléfono inválido (debe cumplir formato E.164)',
-      );
-    }
+    const phoneClean = validateAndNormalizeSalvadoranPhone(contact.phone);
+    contact.phone = phoneClean;
 
     if (contact.dui) {
       const cleanDui = contact.dui.replace(/-/g, '').trim();
@@ -2738,13 +2734,8 @@ export class OrdersService {
       );
     }
 
-    const phoneClean = contact.phone.trim().replace(/[^\d+]/g, '');
-    const phoneRegex = /^\+?[1-9]\d{1,14}$/;
-    if (!phoneRegex.test(phoneClean)) {
-      throw new BadRequestException(
-        'Formato de teléfono inválido (debe cumplir formato E.164)',
-      );
-    }
+    const phoneClean = validateAndNormalizeSalvadoranPhone(contact.phone);
+    contact.phone = phoneClean;
 
     if (contact.dui) {
       const cleanDui = contact.dui.replace(/-/g, '').trim();

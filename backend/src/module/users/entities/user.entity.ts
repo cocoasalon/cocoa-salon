@@ -11,6 +11,8 @@ import {
   ManyToMany,
   JoinTable,
   OneToMany,
+  BeforeInsert,
+  BeforeUpdate,
 } from 'typeorm';
 import { Cart } from '../../cart/entities/cart.entity';
 import { Role } from '../../roles/entities/role.entity';
@@ -39,6 +41,14 @@ export class User {
     nullable: false,
   })
   email!: string;
+
+  @Column({
+    name: 'username',
+    type: 'varchar',
+    length: 50,
+    nullable: false,
+  })
+  username!: string;
 
   @Column({
     name: 'phone',
@@ -140,4 +150,15 @@ export class User {
 
   @OneToMany(() => UserModulePermission, (permission) => permission.user)
   modulePermissions!: UserModulePermission[];
+
+  @BeforeInsert()
+  @BeforeUpdate()
+  normalizeFields?() {
+    if (this.username) {
+      this.username = this.username.trim().toLowerCase();
+    }
+    if (this.email) {
+      this.email = this.email.trim().toLowerCase();
+    }
+  }
 }

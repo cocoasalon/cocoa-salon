@@ -13,6 +13,7 @@ import { DefaultOrdersQueryAdapter } from './ports/default-orders-query.adapter'
 import { DefaultInventoryQueryAdapter } from './ports/default-inventory-query.adapter';
 import { NotificationsController } from './controllers/notifications.controller';
 import { CustomerNotificationsController } from './controllers/customer-notifications.controller';
+import { FavoritePriceDropNotificationListener } from './listeners/favorite-price-drop-notification.listener';
 import { NOTIFICATION_PUBLISHER } from './interfaces/notification-publisher.interface';
 import { ORDERS_QUERY_PORT } from './interfaces/orders-query.port';
 import { INVENTORY_QUERY_PORT } from './interfaces/inventory-query.port';
@@ -35,6 +36,7 @@ import { INVENTORY_QUERY_PORT } from './interfaces/inventory-query.port';
     NotificationKpiService,
     DefaultOrdersQueryAdapter,
     DefaultInventoryQueryAdapter,
+    FavoritePriceDropNotificationListener,
     {
       provide: NOTIFICATION_PUBLISHER,
       useExisting: NotificationsService,

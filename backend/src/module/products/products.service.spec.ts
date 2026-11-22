@@ -16,6 +16,7 @@ import { InventoryStatus } from '../inventory/enums/inventory-status.enum';
 import { ProductStatus } from './enums/product-status.enum';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { ProductResponseDto } from './dto/product-response.dto';
 import { UpdateProductStatusDto } from './dto/update-product-status.dto';
 import { ProductFilterDto, SortOrder } from './dto/product-filter.dto';
 import {
@@ -151,10 +152,17 @@ describe('ProductsService', () => {
     };
 
     queryRunnerMock = {
+      isTransactionActive: false,
       connect: jest.fn().mockResolvedValue(undefined),
-      startTransaction: jest.fn().mockResolvedValue(undefined),
-      commitTransaction: jest.fn().mockResolvedValue(undefined),
-      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
+      startTransaction: jest.fn().mockImplementation(async () => {
+        queryRunnerMock.isTransactionActive = true;
+      }),
+      commitTransaction: jest.fn().mockImplementation(async () => {
+        queryRunnerMock.isTransactionActive = false;
+      }),
+      rollbackTransaction: jest.fn().mockImplementation(async () => {
+        queryRunnerMock.isTransactionActive = false;
+      }),
       release: jest.fn().mockResolvedValue(undefined),
       manager: {
         findOne: jest.fn(),
@@ -531,6 +539,147 @@ describe('ProductsService', () => {
       await expect(service.update('prod-uuid-1', updateDto)).rejects.toThrow(
         ConflictException,
       );
+    });
+
+    it('debe actualizar descuento y vigencia exitosamente en producto con o sin variantes', async () => {
+      const activeProduct = { ...mockProduct, status: ProductStatus.ACTIVE, discount: 0, discountStartsAt: null, discountEndsAt: null };
+      createQueryBuilderMock.getOne.mockResolvedValue(activeProduct);
+
+      const startsAt = new Date(Date.now() + 1000 * 60).toISOString();
+      const endsAt = new Date(Date.now() + 1000 * 3600 * 24).toISOString();
+
+      const updateDto: UpdateProductDto = {
+        discount: 15,
+        discountStartsAt: startsAt,
+        discountEndsAt: endsAt,
+      };
+
+      const result = await service.update('prod-uuid-1', updateDto);
+
+      expect(queryRunnerMock.manager.update).toHaveBeenCalledWith(
+        Product,
+        { id: 'prod-uuid-1' },
+        expect.objectContaining({
+          discount: 15,
+          discountStartsAt: expect.any(Date),
+          discountEndsAt: expect.any(Date),
+        }),
+      );
+      expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
+      expect(result).toBeDefined();
+    });
+
+    it('debe limpiar descuento cuando discount es 0 o null y fechas son null', async () => {
+      const activeProduct = {
+        ...mockProduct,
+        status: ProductStatus.ACTIVE,
+        discount: 20,
+        discountStartsAt: new Date(),
+        discountEndsAt: new Date(Date.now() + 100000),
+      };
+      createQueryBuilderMock.getOne.mockResolvedValue(activeProduct);
+
+      const updateDto: UpdateProductDto = {
+        discount: 0,
+        discountStartsAt: null,
+        discountEndsAt: null,
+      };
+
+      await service.update('prod-uuid-1', updateDto);
+
+      expect(queryRunnerMock.manager.update).toHaveBeenCalledWith(
+        Product,
+        { id: 'prod-uuid-1' },
+        expect.objectContaining({
+          discount: 0,
+          discountStartsAt: null,
+          discountEndsAt: null,
+        }),
+      );
+    });
+
+    it('debe preservar fotos, tags, variantes, minStock y status al actualizar únicamente el descuento', async () => {
+      const productWithFullRelations = {
+        ...mockProduct,
+        status: ProductStatus.ACTIVE,
+        images: [{ id: 'img-1', imageUrl: 'http://img.png', sortOrder: 0 }],
+        tags: [{ id: 'tag-1', tag: 'verano' }],
+        variantConfigs: [{ id: 'vc-1', inventoryDetailId: 'inv-detail-uuid-1', minStock: 10 }],
+      };
+      createQueryBuilderMock.getOne.mockResolvedValue(productWithFullRelations);
+
+      const updateDto: UpdateProductDto = {
+        discount: 25,
+        discountStartsAt: new Date(Date.now() + 60000).toISOString(),
+        discountEndsAt: new Date(Date.now() + 86400000).toISOString(),
+      };
+
+      await service.update('prod-uuid-1', updateDto);
+
+      // Verificamos que no se intentaron borrar imágenes, tags ni variantes
+      expect(queryRunnerMock.manager.delete).not.toHaveBeenCalled();
+      // Verificamos que el update solo incluyó los campos enviados
+      expect(queryRunnerMock.manager.update).toHaveBeenCalledWith(
+        Product,
+        { id: 'prod-uuid-1' },
+        expect.not.objectContaining({
+          status: expect.anything(),
+        }),
+      );
+    });
+
+    it('debe rechazar descuento negativo o mayor a 100 con BadRequestException', async () => {
+      const activeProduct = { ...mockProduct, status: ProductStatus.ACTIVE };
+      createQueryBuilderMock.getOne.mockResolvedValue(activeProduct);
+
+      await expect(
+        service.update('prod-uuid-1', { discount: -10 }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.update('prod-uuid-1', { discount: 150 }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('debe rechazar rango invertido o fecha pasada con UnprocessableEntityException', async () => {
+      const activeProduct = { ...mockProduct, status: ProductStatus.ACTIVE };
+      createQueryBuilderMock.getOne.mockResolvedValue(activeProduct);
+
+      // Fecha fin en el pasado
+      await expect(
+        service.update('prod-uuid-1', {
+          discount: 10,
+          discountEndsAt: '2020-01-01T00:00:00.000Z',
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+
+      // Rango invertido (inicio posterior al fin)
+      await expect(
+        service.update('prod-uuid-1', {
+          discount: 10,
+          discountStartsAt: new Date(Date.now() + 1000000).toISOString(),
+          discountEndsAt: new Date(Date.now() + 500000).toISOString(),
+        }),
+      ).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('no debe ejecutar rollbackTransaction si la transacción ya no está activa tras fallar post-commit', async () => {
+      const activeProduct = { ...mockProduct, status: ProductStatus.ACTIVE };
+      createQueryBuilderMock.getOne.mockResolvedValue(activeProduct);
+
+      // Simulamos que commitTransaction se ejecuta y la transacción deja de estar activa
+      queryRunnerMock.isTransactionActive = false;
+      jest.spyOn(ProductResponseDto, 'fromEntity').mockImplementationOnce(() => {
+        throw new Error('Fallo simulado en serialización post-commit');
+      });
+
+      await expect(
+        service.update('prod-uuid-1', { commercialName: 'Nombre Test' }),
+      ).rejects.toThrow('Fallo simulado en serialización post-commit');
+
+      expect(queryRunnerMock.commitTransaction).toHaveBeenCalled();
+      expect(queryRunnerMock.rollbackTransaction).not.toHaveBeenCalled();
+      expect(queryRunnerMock.release).toHaveBeenCalled();
     });
   });
 

@@ -10,6 +10,7 @@ import { UserModulePermission } from './entities/user-module-permission.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { MailService } from '../mail/services/mail.service';
 import * as bcrypt from 'bcrypt';
+import { PASSWORD_COMPLEXITY_REGEX } from '../auth/dto/change-password.dto';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -22,6 +23,7 @@ describe('UsersService', () => {
     innerJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     getCount: jest.fn(),
+    getOne: jest.fn(),
   };
 
   const mockUserRepository = {
@@ -159,22 +161,32 @@ describe('UsersService', () => {
       expect(result.user.lastName).toBe(createUserDto.lastName);
       expect(result.user.mustChangePassword).toBe(true);
       expect(result.invitationSent).toBe(true);
+      expect(result.deliveryStatus).toBe('SENT');
       // DoD: Las respuestas públicas y logs no incluyen una contraseña temporal en texto claro
       expect((result as any).temporaryPassword).toBeUndefined();
+      expect((result as any).passwordHash).toBeUndefined();
 
-      // Verificar que se guardó token de invitación seguro en PasswordResetToken
-      expect(mockPasswordResetTokenRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'new-user-uuid',
-          used: false,
-        }),
+      // Verificar que solo se almacena el hash bcrypt en users.password_hash y cumple complejidad
+      const savedUserArg = mockUserRepository.save.mock.calls[0][0];
+      expect(savedUserArg.passwordHash).toBeDefined();
+      expect(savedUserArg.passwordHash).not.toBe(
+        mockMailService.sendUserInvitationEmail.mock.calls[0][1],
       );
-      expect(mockPasswordResetTokenRepository.save).toHaveBeenCalled();
 
-      // Verificar que se invocó a MailService.sendUserInvitationEmail
+      const deliveredTempPassword =
+        mockMailService.sendUserInvitationEmail.mock.calls[0][1];
+      expect(deliveredTempPassword.length).toBeGreaterThanOrEqual(8);
+      expect(PASSWORD_COMPLEXITY_REGEX.test(deliveredTempPassword)).toBe(true);
+      const isPasswordMatching = await bcrypt.compare(
+        deliveredTempPassword,
+        savedUserArg.passwordHash,
+      );
+      expect(isPasswordMatching).toBe(true);
+
+      // Verificar que se invocó a MailService.sendUserInvitationEmail con la contraseña temporal
       expect(mockMailService.sendUserInvitationEmail).toHaveBeenCalledWith(
         'john@example.com',
-        expect.any(String), // rawToken
+        deliveredTempPassword,
         'John Doe',
         expect.any(String), // correlationId
       );
@@ -206,6 +218,7 @@ describe('UsersService', () => {
 
       expect(result.user.email).toBe('maria@example.com');
       expect(result.invitationSent).toBe(false);
+      expect(result.deliveryStatus).toBe('FAILED');
       expect((result as any).temporaryPassword).toBeUndefined();
     });
 
@@ -219,6 +232,38 @@ describe('UsersService', () => {
           firstName: 'John',
           lastName: 'Doe',
           email: 'john@example.com',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe validar y rechazar username duplicado case-insensitive (Fernando vs fernando)', async () => {
+      mockUserRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue({ id: 'existing-user', username: 'fernando' });
+
+      await expect(
+        service.create({
+          firstName: 'Fernando',
+          lastName: 'Pérez',
+          email: 'fernando2@example.com',
+          username: 'FERNANDO',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe manejar violación de constraint 23505 en PostgreSQL ante inserciones concurrentes', async () => {
+      mockUserRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue(null);
+      mockRoleRepository.findBy.mockResolvedValue([{ id: 'role-uuid', name: 'CLIENTE' }]);
+      mockUserRepository.save.mockRejectedValueOnce({ code: '23505', message: 'duplicate key value violates unique constraint' });
+
+      await expect(
+        service.create({
+          firstName: 'Fernando',
+          lastName: 'Pérez',
+          email: 'fernando@example.com',
+          username: 'fernando',
           roleIds: ['role-uuid'],
         }),
       ).rejects.toThrow(ConflictException);

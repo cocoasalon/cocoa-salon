@@ -267,6 +267,7 @@ export class CustomersService {
         const session = manager.create(EcommerceAuthSession, {
           customerId: savedCustomer.id,
           refreshTokenHash: tokenHash,
+          rememberMe: false,
           expiresAt,
           revokedAt: null,
           lastUsedAt: null,
@@ -889,9 +890,14 @@ export class CustomersService {
         { secret: refreshSecret, expiresIn: SESSION_ABSOLUTE_MAX_TTL_SECONDS },
       );
       await manager.getRepository(EcommerceAuthSession).save(manager.getRepository(EcommerceAuthSession).create({
-        customerId, refreshTokenHash: hashToken(rawToken),
+        customerId,
+        refreshTokenHash: hashToken(rawToken),
+        rememberMe: Boolean(rememberMe),
         expiresAt: new Date(Date.now() + SESSION_ABSOLUTE_MAX_TTL_SECONDS * 1000),
-        revokedAt: null, lastUsedAt: null, userAgent: userAgent || null, ipHash: ipHash || null,
+        revokedAt: null,
+        lastUsedAt: null,
+        userAgent: userAgent || null,
+        ipHash: ipHash || null,
       }));
       return { rawToken, cookieMaxAge: rememberMe ? COOKIE_TTL_LONG_SECONDS : COOKIE_TTL_SHORT };
     });
@@ -947,7 +953,6 @@ export class CustomersService {
    */
   async rotateRefreshToken(
     currentRefreshToken: string,
-    rememberMe: boolean,
   ): Promise<{ rawToken: string; cookieMaxAge: number | undefined; customerId: string; credentialVersion: number }> {
     const currentHash = hashToken(currentRefreshToken);
     const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET') ||
@@ -979,8 +984,13 @@ export class CustomersService {
       session.refreshTokenHash = hashToken(rawToken);
       session.lastUsedAt = new Date();
       await manager.getRepository(EcommerceAuthSession).save(session);
-      return { rawToken, customerId: session.customerId, credentialVersion: customer.credentialVersion ?? 0,
-        cookieMaxAge: rememberMe ? Math.min(COOKIE_TTL_LONG_SECONDS, remainingSeconds) : COOKIE_TTL_SHORT };
+      const effectiveRememberMe = Boolean(session.rememberMe);
+      return {
+        rawToken,
+        customerId: session.customerId,
+        credentialVersion: customer.credentialVersion ?? 0,
+        cookieMaxAge: effectiveRememberMe ? remainingSeconds : COOKIE_TTL_SHORT,
+      };
     });
   }
 

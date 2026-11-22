@@ -339,7 +339,6 @@ describe('OrdersService', () => {
         ...baseCheckoutDto,
         items: [
           {
-            productId: 'prod-uuid-1',
             variantId: 'var-uuid-1',
             quantity: 2,
             priceAtAdded: '50.00',
@@ -662,7 +661,7 @@ describe('OrdersService', () => {
     it('debe lanzar BadRequestException si el producto asociado se encuentra inactivo', async () => {
       const mockProduct = {
         ...defaultMockProduct,
-        status: ProductStatus.INACTIVE,
+        status: ProductStatus.PAUSED,
         isActive: false,
       };
 

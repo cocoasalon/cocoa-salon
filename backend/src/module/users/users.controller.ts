@@ -120,6 +120,7 @@ export class UsersController {
           },
         },
         invitationSent: { type: 'boolean', example: true },
+        deliveryStatus: { type: 'string', example: 'SENT' },
       },
     },
   })
@@ -192,7 +193,7 @@ export class UsersController {
     description: 'Datos del nuevo usuario a crear',
   })
   async create(@Request() req: any, @Body() createUserDto: CreateUserDto) {
-    const { user, invitationSent } =
+    const { user, invitationSent, deliveryStatus } =
       await this.usersService.create(createUserDto, req.user);
     const serializedUser = plainToInstance(UserResponseDto, user, {
       excludeExtraneousValues: true,
@@ -203,6 +204,7 @@ export class UsersController {
         'Usuario creado exitosamente. Se ha enviado una invitación por correo electrónico para configurar su acceso.',
       data: serializedUser,
       invitationSent,
+      deliveryStatus,
     };
   }
 
@@ -1210,6 +1212,7 @@ export class UsersController {
             'Invitación de acceso enviada exitosamente por correo electrónico',
         },
         invitationSent: { type: 'boolean', example: true },
+        deliveryStatus: { type: 'string', example: 'SENT' },
       },
     },
   })
@@ -1461,6 +1464,7 @@ export class UsersController {
           },
         },
         invitationSent: { type: 'boolean', example: true },
+        deliveryStatus: { type: 'string', example: 'SENT' },
       },
     },
   })
