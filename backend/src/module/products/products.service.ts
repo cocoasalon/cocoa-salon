@@ -5,6 +5,7 @@ import {
   UnprocessableEntityException,
   BadRequestException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, IsNull, Not, Brackets } from 'typeorm';
@@ -40,6 +41,7 @@ import { GetPosProductsQueryDto } from './dto/get-pos-products-query.dto';
 import { PosProductResponseDto } from './dto/pos-product-response.dto';
 import { PosProductVariantsResponseDto } from './dto/pos-product-variants-response.dto';
 import { ProductSpecification } from './helpers/product-specification.helper';
+import { ProductEventsPublisherService } from './services/product-events-publisher.service';
 import {
   PaginatedResponseDto,
   createPaginatedResponse,
@@ -54,6 +56,8 @@ export class ProductsService {
     private readonly productRepository: Repository<Product>,
     private readonly dataSource: DataSource,
     private readonly neonStorage: NeonStorageService,
+    @Optional()
+    private readonly productEventsPublisher?: ProductEventsPublisherService,
   ) {}
 
   private calcEffectivePrice(
@@ -479,6 +483,15 @@ export class ProductsService {
       );
     }
 
+    const evaluationDate = new Date();
+    const oldEffectivePrice = this.calcEffectivePrice(
+      product.salePrice,
+      product.discount,
+      product.discountStartsAt,
+      product.discountEndsAt,
+      evaluationDate,
+    );
+
     // 3. Validaciones combinadas de descuento (RN-P-005)
     const effectiveDiscount =
       updateProductDto.discount !== undefined
@@ -671,14 +684,41 @@ export class ProductsService {
       await queryRunner.commitTransaction();
 
       const updatedProduct = await this.findOneEntity(id);
+      const postCommitDate = new Date();
+      const newEffectivePrice = this.calcEffectivePrice(
+        updatedProduct.salePrice,
+        updatedProduct.discount,
+        updatedProduct.discountStartsAt,
+        updatedProduct.discountEndsAt,
+        postCommitDate,
+      );
+
+      // Verificamos si hubo una reducción efectiva de precio y el producto está publicado
+      if (
+        updatedProduct.status === ProductStatus.ACTIVE &&
+        oldEffectivePrice > newEffectivePrice
+      ) {
+        const eventId = `price_drop_${id}_${Math.round(oldEffectivePrice * 100)}_${Math.round(newEffectivePrice * 100)}_${postCommitDate.getTime()}`;
+        try {
+          this.productEventsPublisher?.publishProductPriceDropped({
+            eventId,
+            productId: id,
+            productName: updatedProduct.commercialName,
+            oldPrice: oldEffectivePrice,
+            newPrice: newEffectivePrice,
+            discountPercentage: updatedProduct.discount,
+            occurredAt: postCommitDate,
+          });
+        } catch (eventError: any) {
+          this.logger.error(
+            `Fallo al publicar evento de rebaja de precio para producto ${id}: ${eventError.message}`,
+          );
+        }
+      }
+
       return ProductResponseDto.fromEntity(
         updatedProduct,
-        this.calcEffectivePrice(
-          updatedProduct.salePrice,
-          updatedProduct.discount,
-          updatedProduct.discountStartsAt,
-          updatedProduct.discountEndsAt,
-        ),
+        newEffectivePrice,
       );
     } catch (error: any) {
       if (queryRunner.isTransactionActive) {

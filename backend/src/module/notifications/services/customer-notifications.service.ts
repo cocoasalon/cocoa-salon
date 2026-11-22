@@ -408,6 +408,10 @@ export class CustomerNotificationsService {
       metadata.eventId = params.eventId;
     }
 
+    const idempotencyKey = params.eventId
+      ? `price_drop:${params.eventId}:${params.customerId}`
+      : null;
+
     const notification = this.notificationRepo.create({
       customerId: params.customerId,
       orderId: null,
@@ -417,14 +421,47 @@ export class CustomerNotificationsService {
       message,
       metadata,
       actionUrl,
+      idempotencyKey,
       isRead: false,
       readAt: null,
     });
 
-    const saved = await this.notificationRepo.save(notification);
-    this.logger.log(
-      `Notificación de precio favorito creada: id=${saved.id}, customerId=${params.customerId}, product=${params.productId}`,
-    );
+    let saved: CustomerNotification | null = null;
+    if (idempotencyKey) {
+      try {
+        await this.notificationRepo
+          .createQueryBuilder()
+          .insert()
+          .into(CustomerNotification)
+          .values(notification)
+          .orIgnore()
+          .execute();
+
+        const persisted = await this.notificationRepo.findOne({
+          where: {
+            customerId: params.customerId,
+            idempotencyKey,
+          },
+        });
+        saved = persisted ?? null;
+      } catch (err: any) {
+        if (err?.code === '23505') {
+          this.logger.debug(
+            `Conflicto atómico 23505 capturado para idempotencyKey=${idempotencyKey}`,
+          );
+          return null;
+        }
+        throw err;
+      }
+    } else {
+      saved = await this.notificationRepo.save(notification);
+    }
+
+    if (saved) {
+      this.logger.log(
+        `Notificación de precio favorito creada: id=${saved.id}, customerId=${params.customerId}, product=${params.productId}`,
+      );
+    }
     return saved;
   }
 
