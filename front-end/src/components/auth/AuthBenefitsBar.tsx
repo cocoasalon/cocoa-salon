@@ -6,8 +6,8 @@ import {
 } from "lucide-react";
 
 const authBenefits = [
-  [Truck, "Envíos gratis en compras +$50"],
-  [RefreshCcw, "Devoluciones hasta 30 días"],
+  [Truck, "EnvÃ­os gratis en compras +$50"],
+  [RefreshCcw, "Devoluciones hasta 30 dÃ­as"],
   [ShieldCheck, "Pago 100% seguro"],
   [Headphones, "Atención personal"],
 ] as const;
@@ -20,11 +20,7 @@ export function AuthBenefitsBar({ tone = "info" }: AuthBenefitsBarProps) {
   const [FirstIcon, firstLabel] = authBenefits[0];
   return (
     <div
-      className={
-        tone === "primary"
-          ? "bg-brand-primary text-brand-text-claro"
-          : "bg-brand-info-footer text-brand-info-footer-text"
-      }
+      className={`hidden lg:block ${tone === "primary" ? "bg-brand-primary text-brand-text-claro" : "bg-brand-info-footer text-brand-info-footer-text"}`}
     >
       <div className="benefits-carousel-viewport mx-auto w-full max-w-[1440px] overflow-hidden lg:px-8">
       <ul className="benefits-carousel-track flex w-full lg:grid lg:grid-cols-4">
@@ -50,3 +46,4 @@ export function AuthBenefitsBar({ tone = "info" }: AuthBenefitsBarProps) {
     </div>
   );
 }
+
