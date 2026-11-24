@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePurchaseCategories } from "@/features/categorias/hooks/usePurchaseCategories";
 
 import {
@@ -68,6 +68,24 @@ export default function PuntoVentaPage() {
   } | null>(null);
   const [amountReceived, setAmountReceived] = useState("");
   const [cashModalOpen, setCashModalOpen] = useState(false);
+  const checkoutInFlightRef = useRef(false);
+  const checkoutIdempotencyKeyRef = useRef<string | null>(null);
+  const checkoutRequestSignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!completedSale) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCompletedSale(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [completedSale]);
 
   const filteredProducts = useMemo(() => {
     const normalizedSearch = search
@@ -214,7 +232,12 @@ export default function PuntoVentaPage() {
   };
 
   const handleCheckout = async () => {
-    if (!paymentMethod || cart.length === 0 || checkoutLoading) {
+    if (
+      !paymentMethod ||
+      cart.length === 0 ||
+      checkoutLoading ||
+      checkoutInFlightRef.current
+    ) {
       return;
     }
 
@@ -223,12 +246,13 @@ export default function PuntoVentaPage() {
       return;
     }
 
+    checkoutInFlightRef.current = true;
     setCheckoutLoading(true);
     setCheckoutError(null);
     setCompletedSale(null);
 
     try {
-      const result = await checkoutPuntoVenta({
+      const checkoutRequest = {
         paymentMethod,
         ...(discount?.type === "PERCENTAGE" && discount.value > 0
           ? { discountPercentage: discount.value }
@@ -252,6 +276,39 @@ export default function PuntoVentaPage() {
                 ...(line.notes ? { notes: line.notes } : {}),
               },
         ),
+      };
+
+      const requestSignature = JSON.stringify(checkoutRequest);
+
+      if (
+        !checkoutIdempotencyKeyRef.current ||
+        checkoutRequestSignatureRef.current !== requestSignature
+      ) {
+        checkoutIdempotencyKeyRef.current = crypto.randomUUID();
+        checkoutRequestSignatureRef.current = requestSignature;
+      }
+
+      const result = await checkoutPuntoVenta(
+        checkoutRequest,
+        checkoutIdempotencyKeyRef.current,
+      );
+
+      const saleTotal =
+        result.totalAmount > 0 ? result.totalAmount : checkoutTotal;
+
+      setCompletedSale({
+        saleNumber: String(result.saleNumber || result.id),
+        total: saleTotal,
+        paymentMethod,
+        amountReceived:
+          paymentMethod === "CASH" ? receivedAmount : saleTotal,
+        change:
+          paymentMethod === "CASH"
+            ? Math.max(
+                0,
+                Number((receivedAmount - saleTotal).toFixed(2)),
+              )
+            : result.change,
       });
 
       setCart([]);
@@ -260,14 +317,14 @@ export default function PuntoVentaPage() {
       setAmountReceived("");
       setDiscount(null);
       setMobileCartOpen(false);
-      setCompletedSale({
-        saleNumber: String(result.saleNumber || result.id),
-        total: checkoutTotal,
-        paymentMethod,
-        amountReceived: paymentMethod === "CASH" ? receivedAmount : checkoutTotal,
-        change: paymentMethod === "CASH" ? Math.max(0, Number((receivedAmount - checkoutTotal).toFixed(2))) : result.change,
-      });
-      await Promise.all([retryProducts(), loadPuntoVentaData()]);
+
+      checkoutIdempotencyKeyRef.current = null;
+      checkoutRequestSignatureRef.current = null;
+
+      await Promise.allSettled([
+        Promise.resolve().then(() => retryProducts()),
+        Promise.resolve().then(() => loadPuntoVentaData()),
+      ]);
     } catch (error) {
       setCheckoutError(
         error instanceof Error
@@ -275,6 +332,7 @@ export default function PuntoVentaPage() {
           : "No se pudo procesar la venta.",
       );
     } finally {
+      checkoutInFlightRef.current = false;
       setCheckoutLoading(false);
     }
   };
@@ -294,7 +352,14 @@ export default function PuntoVentaPage() {
       <PuntoVentaHeader cartCount={cart.length} />
 
       {completedSale && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setCompletedSale(null);
+            }
+          }}
+        >
           <section
             role="dialog"
             aria-modal="true"
@@ -608,6 +673,8 @@ export default function PuntoVentaPage() {
     </main>
   );
 }
+
+
 
 
 

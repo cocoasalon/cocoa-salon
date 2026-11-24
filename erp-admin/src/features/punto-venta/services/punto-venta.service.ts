@@ -375,11 +375,12 @@ export async function deletePuntoVentaService(serviceId: string): Promise<void> 
 
 export async function checkoutPuntoVenta(
   checkout: PosCheckoutRequest,
+  idempotencyKey: string,
 ): Promise<PosCheckoutResult> {
   const payload = await request<unknown>(CHECKOUT_ENDPOINT, {
     method: "POST",
     headers: {
-      "Idempotency-Key": crypto.randomUUID(),
+      "Idempotency-Key": idempotencyKey,
     },
     body: JSON.stringify(checkout),
   });
@@ -394,4 +395,5 @@ export async function checkoutPuntoVenta(
     status: String(data.status ?? "COMPLETED"),
   };
 }
+
 
