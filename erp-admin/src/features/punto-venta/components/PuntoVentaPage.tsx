@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { usePurchaseCategories } from "@/features/categorias/hooks/usePurchaseCategories";
 
 import {
+  CashPaymentModal,
   CurrentSale,
   ProductVariantModal,
   PuntoVentaHeader,
@@ -66,6 +67,7 @@ export default function PuntoVentaPage() {
     change: number;
   } | null>(null);
   const [amountReceived, setAmountReceived] = useState("");
+  const [cashModalOpen, setCashModalOpen] = useState(false);
 
   const filteredProducts = useMemo(() => {
     const normalizedSearch = search
@@ -207,6 +209,7 @@ export default function PuntoVentaPage() {
   const handlePaymentMethodChange = (method: PaymentMethod) => {
     setPaymentMethod(method);
     setAmountReceived("");
+    setCashModalOpen(method === "CASH");
     setCheckoutError(null);
   };
 
@@ -253,6 +256,7 @@ export default function PuntoVentaPage() {
 
       setCart([]);
       setPaymentMethod(null);
+      setCashModalOpen(false);
       setAmountReceived("");
       setDiscount(null);
       setMobileCartOpen(false);
@@ -278,6 +282,7 @@ export default function PuntoVentaPage() {
   const handleCancelSale = () => {
     setCart([]);
     setPaymentMethod(null);
+    setCashModalOpen(false);
     setAmountReceived("");
     setDiscount(null);
     setCheckoutError(null);
@@ -553,10 +558,6 @@ export default function PuntoVentaPage() {
           onRemove={handleRemoveFromCart}
           paymentMethod={paymentMethod}
           onPaymentMethodChange={handlePaymentMethodChange}
-          amountReceived={amountReceived}
-          onAmountReceivedChange={setAmountReceived}
-          cashChange={cashChange}
-          cashPaymentIsValid={cashPaymentIsValid}
           checkoutError={checkoutError}
           checkoutLoading={checkoutLoading}
           onCheckout={() => void handleCheckout()}
@@ -572,6 +573,20 @@ export default function PuntoVentaPage() {
         />
       </div>
 
+      <CashPaymentModal
+        open={cashModalOpen}
+        cart={cart}
+        discountPercentage={discount?.type === "PERCENTAGE" ? discount.value : 0}
+        total={checkoutTotal}
+        amountReceived={amountReceived}
+        onAmountReceivedChange={setAmountReceived}
+        cashChange={cashChange}
+        cashPaymentIsValid={cashPaymentIsValid}
+        checkoutError={checkoutError}
+        checkoutLoading={checkoutLoading}
+        onCheckout={() => void handleCheckout()}
+        onClose={() => setCashModalOpen(false)}
+      />
       {!mobileCartOpen && (
         <button
           type="button"
@@ -593,6 +608,10 @@ export default function PuntoVentaPage() {
     </main>
   );
 }
+
+
+
+
 
 
 
