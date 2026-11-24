@@ -58,7 +58,14 @@ export default function PuntoVentaPage() {
     useState<PuntoVentaProduct | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [checkoutSuccess, setCheckoutSuccess] = useState<string | null>(null);
+  const [completedSale, setCompletedSale] = useState<{
+    saleNumber: string;
+    total: number;
+    paymentMethod: PaymentMethod;
+    amountReceived: number;
+    change: number;
+  } | null>(null);
+  const [amountReceived, setAmountReceived] = useState("");
 
   const filteredProducts = useMemo(() => {
     const normalizedSearch = search
@@ -83,12 +90,26 @@ export default function PuntoVentaPage() {
   }, [products, search, selectedCategoryId]);
 
   const checkoutTotal = useMemo(() => {
-    const subtotal = cart.reduce((sum, line) => sum + line.subtotal, 0);
+    const subtotalCents = cart.reduce(
+      (sum, line) => sum + Math.round(line.subtotal * 100),
+      0,
+    );
+
     const discountPercentage =
       discount?.type === "PERCENTAGE" ? discount.value : 0;
 
-    return Math.max(0, subtotal * (1 - discountPercentage / 100));
+    const discountCents = Math.round(
+      subtotalCents * discountPercentage / 100,
+    );
+
+    return Math.max(0, subtotalCents - discountCents) / 100;
   }, [cart, discount]);
+
+  const receivedAmount = Number(amountReceived);
+  const cashChange = receivedAmount - checkoutTotal;
+  const cashPaymentIsValid =
+    paymentMethod !== "CASH" ||
+    (amountReceived.trim() !== "" && Number.isFinite(receivedAmount) && receivedAmount >= checkoutTotal);
 
   const handleTabChange = (
     tab: PuntoVentaTab,
@@ -185,6 +206,7 @@ export default function PuntoVentaPage() {
 
   const handlePaymentMethodChange = (method: PaymentMethod) => {
     setPaymentMethod(method);
+    setAmountReceived("");
     setCheckoutError(null);
   };
 
@@ -193,9 +215,14 @@ export default function PuntoVentaPage() {
       return;
     }
 
+    if (paymentMethod === "CASH" && !cashPaymentIsValid) {
+      setCheckoutError("El efectivo recibido debe ser igual o mayor al total.");
+      return;
+    }
+
     setCheckoutLoading(true);
     setCheckoutError(null);
-    setCheckoutSuccess(null);
+    setCompletedSale(null);
 
     try {
       const result = await checkoutPuntoVenta({
@@ -204,7 +231,7 @@ export default function PuntoVentaPage() {
           ? { discountPercentage: discount.value }
           : {}),
         ...(paymentMethod === "CASH"
-          ? { amountReceived: Number(checkoutTotal.toFixed(2)) }
+          ? { amountReceived: Number(receivedAmount.toFixed(2)) }
           : {}),
         items: cart.map((line) =>
           line.type === "PRODUCT"
@@ -226,13 +253,16 @@ export default function PuntoVentaPage() {
 
       setCart([]);
       setPaymentMethod(null);
+      setAmountReceived("");
       setDiscount(null);
       setMobileCartOpen(false);
-      setCheckoutSuccess(
-        `Venta ${result.saleNumber || result.id} registrada correctamente.${
-          result.change > 0 ? ` Cambio: $${result.change.toFixed(2)}.` : ""
-        }`,
-      );
+      setCompletedSale({
+        saleNumber: String(result.saleNumber || result.id),
+        total: checkoutTotal,
+        paymentMethod,
+        amountReceived: paymentMethod === "CASH" ? receivedAmount : checkoutTotal,
+        change: paymentMethod === "CASH" ? Math.max(0, Number((receivedAmount - checkoutTotal).toFixed(2))) : result.change,
+      });
       await Promise.all([retryProducts(), loadPuntoVentaData()]);
     } catch (error) {
       setCheckoutError(
@@ -248,6 +278,7 @@ export default function PuntoVentaPage() {
   const handleCancelSale = () => {
     setCart([]);
     setPaymentMethod(null);
+    setAmountReceived("");
     setDiscount(null);
     setCheckoutError(null);
     setMobileCartOpen(false);
@@ -257,10 +288,75 @@ export default function PuntoVentaPage() {
     <main className="mx-auto w-full max-w-[1440px]">
       <PuntoVentaHeader cartCount={cart.length} />
 
-      {checkoutSuccess && (
-        <div role="status" className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-[#ABEFC6] bg-[#ECFDF3] p-4 text-sm text-[#067647]">
-          <span>{checkoutSuccess}</span>
-          <button type="button" onClick={() => setCheckoutSuccess(null)} aria-label="Cerrar mensaje">×</button>
+      {completedSale && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-sale-success-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#ECFDF3]">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-9 w-9 text-[#039855]" aria-hidden="true">
+                <path d="m5 12 4 4L19 6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+
+            <div className="text-center">
+              <h2 id="pos-sale-success-title" className="text-xl font-bold text-[#101828]">
+                ¡Venta completada!
+              </h2>
+              <p className="mt-2 text-sm text-[#667085]">
+                La venta se registró correctamente.
+              </p>
+              {completedSale.saleNumber && (
+                <p className="mt-1 text-xs text-[#667085]">
+                  Venta #{completedSale.saleNumber}
+                </p>
+              )}
+            </div>
+
+            <div className="mt-6 space-y-4 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] p-4">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-[#667085]">Método de pago</span>
+                <span className="font-semibold text-[#344054]">
+                  {completedSale.paymentMethod === "CASH" ? "Efectivo" : completedSale.paymentMethod === "CARD" ? "Tarjeta" : "Transferencia"}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-[#667085]">Total</span>
+                <span className="text-xl font-bold text-[#101828]">
+                  ${completedSale.total.toFixed(2)}
+                </span>
+              </div>
+
+              {completedSale.paymentMethod === "CASH" && (
+                <>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[#667085]">Efectivo recibido</span>
+                    <span className="font-semibold text-[#344054]">
+                      ${completedSale.amountReceived.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#EAECF0] pt-3">
+                    <span className="text-sm font-semibold text-[#344054]">Cambio a devolver</span>
+                    <span className="text-lg font-bold text-[#039855]">
+                      ${completedSale.change.toFixed(2)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setCompletedSale(null)}
+              className="mt-6 h-12 w-full rounded-lg bg-black text-sm font-semibold text-white hover:bg-[#344054]"
+            >
+              Nueva venta
+            </button>
+          </section>
         </div>
       )}
 
@@ -457,6 +553,10 @@ export default function PuntoVentaPage() {
           onRemove={handleRemoveFromCart}
           paymentMethod={paymentMethod}
           onPaymentMethodChange={handlePaymentMethodChange}
+          amountReceived={amountReceived}
+          onAmountReceivedChange={setAmountReceived}
+          cashChange={cashChange}
+          cashPaymentIsValid={cashPaymentIsValid}
           checkoutError={checkoutError}
           checkoutLoading={checkoutLoading}
           onCheckout={() => void handleCheckout()}
@@ -493,5 +593,10 @@ export default function PuntoVentaPage() {
     </main>
   );
 }
+
+
+
+
+
 
 

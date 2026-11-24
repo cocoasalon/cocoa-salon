@@ -147,7 +147,11 @@ interface CurrentSaleProps {
   readonly onPaymentMethodChange: (
     method: PaymentMethod,
   ) => void;
-  readonly checkoutError: string | null;
+    readonly amountReceived: string;
+  readonly onAmountReceivedChange: (value: string) => void;
+  readonly cashChange: number;
+  readonly cashPaymentIsValid: boolean;
+readonly checkoutError: string | null;
   readonly checkoutLoading: boolean;
   readonly onCheckout: () => void;
   readonly discountPercentage: number;
@@ -181,6 +185,10 @@ export function CurrentSale({
   onRemove,
   paymentMethod,
   onPaymentMethodChange,
+  amountReceived,
+  onAmountReceivedChange,
+  cashChange,
+  cashPaymentIsValid,
   checkoutError,
   checkoutLoading,
   onCheckout,
@@ -188,16 +196,26 @@ export function CurrentSale({
   onDiscountChange,
   onCancel,
 }: CurrentSaleProps) {
-  const subtotal = cart.reduce(
-    (sum, line) => sum + line.subtotal,
+  const subtotalCents = cart.reduce(
+    (sum, line) => sum + Math.round(line.subtotal * 100),
     0,
   );
-  const discountAmount = subtotal * (discountPercentage / 100);
-  const total = Math.max(0, subtotal - discountAmount);
-  const taxIncluded = total - total / 1.13;
+
+  const discountCents = Math.round(
+    subtotalCents * discountPercentage / 100,
+  );
+
+  const totalCents = Math.max(0, subtotalCents - discountCents);
+
+  const subtotal = subtotalCents / 100;
+  const discountAmount = discountCents / 100;
+  const total = totalCents / 100;
+  const taxIncluded = Math.round(totalCents * 13 / 113) / 100;
 
   const saleIsValid =
-    cart.length > 0 && paymentMethod !== null;
+    cart.length > 0 &&
+    paymentMethod !== null &&
+    cashPaymentIsValid;
 
   return (
     <aside
@@ -441,6 +459,48 @@ export function CurrentSale({
           </div>
         </div>
 
+        {paymentMethod === "CASH" && (
+          <div className="mb-4 rounded-lg border border-[#D0D5DD] bg-[#F9FAFB] p-3">
+            <label htmlFor="pos-amount-received" className="mb-2 block text-sm font-medium text-[#344054]">
+              Efectivo recibido
+            </label>
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#667085]">$</span>
+              <input
+                id="pos-amount-received"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={amountReceived}
+                onChange={(event) => onAmountReceivedChange(event.target.value)}
+                placeholder="0.00"
+                className="h-11 w-full rounded-lg border border-[#D0D5DD] bg-white pl-7 pr-3 text-sm text-[#344054] outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => onAmountReceivedChange(total.toFixed(2))}
+              className="mt-2 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-xs font-semibold text-[#344054] transition-colors hover:bg-[#F2F4F7]"
+            >
+              Pago exacto
+            </button>
+            {amountReceived.trim() !== "" && !cashPaymentIsValid ? (
+              <p className="mt-2 text-xs font-medium text-[#B42318]">
+                Efectivo insuficiente. Faltan ${Math.abs(cashChange).toFixed(2)}.
+              </p>
+            ) : cashPaymentIsValid ? (
+              <div className="mt-3 flex justify-between text-sm">
+                <span className="font-medium text-[#667085]">Cambio a devolver</span>
+                <span className="font-semibold text-[#067647]">${cashChange.toFixed(2)}</span>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-[#667085]">
+                Ingresá el efectivo entregado por el cliente.
+              </p>
+            )}
+          </div>
+        )}
         {checkoutError && (
           <div role="alert" className="mb-4 rounded-lg bg-[#FEF3F2] p-3 text-xs text-[#B42318]">
             {checkoutError}
@@ -478,3 +538,6 @@ export function CurrentSale({
     </aside>
   );
 }
+
+
+

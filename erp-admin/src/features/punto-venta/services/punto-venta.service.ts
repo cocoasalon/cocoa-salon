@@ -1,4 +1,4 @@
-
+﻿
 import type {
   PuntoVentaProduct,
   PuntoVentaProductCategory,
@@ -99,7 +99,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const payload: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(payload, "No se pudo completar la operación de Punto de Venta."));
+    throw new Error(getErrorMessage(payload, "No se pudo completar la operaciÃ³n de Punto de Venta."));
   }
 
   if (
@@ -107,7 +107,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     payload.success === false
   ) {
     throw new Error(
-      "No se pudo obtener la información de Punto de Venta.",
+      "No se pudo obtener la informaciÃ³n de Punto de Venta.",
     );
   }
 
@@ -384,7 +384,7 @@ export async function checkoutPuntoVenta(
     body: JSON.stringify(checkout),
   });
 
-  const data = getRecord(getRecord(payload).data);
+  const data = getResponseData(payload);
 
   return {
     id: String(data.id ?? ""),
@@ -394,3 +394,4 @@ export async function checkoutPuntoVenta(
     status: String(data.status ?? "COMPLETED"),
   };
 }
+
