@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCart } from "@/hooks/cart/useCart";
 import { useMemo, useEffect, useState, useSyncExternalStore } from "react";
@@ -639,7 +639,6 @@ export default function CheckoutPage() {
                           <LegalAcceptanceFields
                             legal={guestLegal}
                             disabled={isSubmitting}
-                            returnTo={buyNowSelection ? "/checkout?source=buy-now" : "/checkout"}
                           />
                         )}
                         />
