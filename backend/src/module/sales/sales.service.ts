@@ -109,6 +109,7 @@ export class PosSalesService {
     userId?: string,
     userPermissions: string[] = [],
     idempotencyKey?: string,
+    options?: { isLegacyCreateSale?: boolean },
   ): Promise<PosCheckoutResponseDto> {
     const {
       items,
@@ -524,12 +525,16 @@ export class PosSalesService {
       let finalAmountReceived: number | null = null;
       let changeAmount = 0;
 
-      if (paymentMethod === PosPaymentMethod.CASH) {
+      if (options?.isLegacyCreateSale) {
+        finalAmountReceived = summary.total;
+        changeAmount = 0;
+      } else if (paymentMethod === PosPaymentMethod.CASH) {
         if (amountReceived === undefined || amountReceived === null) {
-          throw new BadRequestException({
-            code: 'INVALID_NUMERIC_VALUE',
-            message: 'El monto recibido (amountReceived) es obligatorio para pagos en efectivo (CASH)',
-          });
+          throw PosDomainException.insufficientPayment(
+            'El monto recibido (amountReceived) es obligatorio para pagos en efectivo (CASH)',
+            summary.total,
+            0,
+          );
         }
         const cashCalc = this.posCashCalculationService.calculate(
           summary.total,
@@ -537,6 +542,9 @@ export class PosSalesService {
         );
         finalAmountReceived = cashCalc.amountReceived;
         changeAmount = cashCalc.change;
+      } else {
+        finalAmountReceived = null;
+        changeAmount = 0;
       }
 
       // 8. Crear entidad Sale
@@ -550,8 +558,8 @@ export class PosSalesService {
         customerId: activeCustomerId,
         paymentMethod: paymentMethod ?? PosPaymentMethod.CASH,
         dteType: selectedDteType,
-        amountReceived: finalAmountReceived,
-        changeAmount,
+        amountReceived: null,
+        changeAmount: 0,
         subtotalAmount: summary.subtotal,
         discountPercentage: discount,
         discountAmount: summary.discount,
@@ -596,8 +604,8 @@ export class PosSalesService {
         saleId: savedSale.id,
         paymentMethod,
         amount: summary.total,
-        amountReceived: finalAmountReceived,
-        changeAmount,
+        amountReceived: null,
+        changeAmount: 0,
         referenceNumber: referenceNumber ?? null,
         cardLastFour: cardLastFour ?? null,
         cardBrand: cardBrand ?? null,
@@ -626,11 +634,18 @@ export class PosSalesService {
 
       savedSale.details = savedDetails;
       savedSale.payments = [savedPayment];
-      const checkoutResult = PosCheckoutResponseDto.fromEntity(savedSale);
+      const checkoutResult = PosCheckoutResponseDto.fromEntity(savedSale, {
+        amountReceived: finalAmountReceived,
+        change: changeAmount,
+      });
 
       if (idempotencyRecord) {
         idempotencyRecord.status = CheckoutIdempotencyStatus.COMPLETED;
-        idempotencyRecord.response = checkoutResult;
+        idempotencyRecord.response = {
+          ...checkoutResult,
+          amountReceived: null,
+          change: 0,
+        };
         await queryRunner.manager.save(CheckoutIdempotency, idempotencyRecord);
       }
 
@@ -638,11 +653,14 @@ export class PosSalesService {
 
       return checkoutResult;
     } catch (error: any) {
-      await queryRunner.rollbackTransaction();
-      this.logger.error(
-        `Error al procesar checkout POS: ${error.message}`,
-        error.stack,
-      );
+      if (queryRunner.isTransactionActive ?? true) {
+        await queryRunner.rollbackTransaction();
+      }
+      const logMessage =
+        error?.response?.code === 'INSUFFICIENT_PAYMENT'
+          ? 'Error al procesar checkout POS: Pago en efectivo insuficiente'
+          : `Error al procesar checkout POS: ${error.message}`;
+      this.logger.error(logMessage, error.stack);
       throw error;
     } finally {
       await queryRunner.release();
@@ -658,9 +676,14 @@ export class PosSalesService {
     const checkoutDto: PosCheckoutDto = {
       ...dto,
       paymentMethod: PosPaymentMethod.CASH,
-      amountReceived: 99999999,
     };
-    const checkoutRes = await this.processCheckout(checkoutDto, userId, userPermissions);
+    const checkoutRes = await this.processCheckout(
+      checkoutDto,
+      userId,
+      userPermissions,
+      undefined,
+      { isLegacyCreateSale: true },
+    );
     return PosSaleResponseDto.fromEntity({
       id: checkoutRes.id,
       saleNumber: checkoutRes.saleNumber,
