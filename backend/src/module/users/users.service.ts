@@ -13,7 +13,6 @@ import * as bcrypt from 'bcrypt';
 import { User } from './entities/user.entity';
 import { Role } from '../roles/entities/role.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
-import { RefreshToken } from './entities/refresh-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { AssignRolesDto } from './dto/assign-roles.dto';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -794,7 +793,6 @@ export class UsersService {
   ): Promise<{ user: User; temporaryPassword: string }> {
     return this.dataSource.transaction(async (manager) => {
       const userRepo = manager.getRepository(User);
-      const refreshTokenRepo = manager.getRepository(RefreshToken);
       const resetTokenRepo = manager.getRepository(PasswordResetToken);
 
       const user = await userRepo.findOne({
@@ -829,10 +827,7 @@ export class UsersService {
 
       const savedUser = await userRepo.save(user);
 
-      await refreshTokenRepo.update(
-        { userId: savedUser.id, revoked: false },
-        { revoked: true },
-      );
+      await this.refreshTokenService.revokeAllUserTokens(savedUser.id, manager);
 
       await resetTokenRepo.update(
         { userId: savedUser.id, used: false },

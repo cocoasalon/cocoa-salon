@@ -703,9 +703,9 @@ describe('UsersService', () => {
       expect(mockUser.lockedUntil).toEqual(lockDate);
       expect(mockUser.failedLoginAttempts).toBe(4);
 
-      expect(mockRefreshTokenRepository.update).toHaveBeenCalledWith(
-        { userId: 'user-uuid-inv', revoked: false },
-        { revoked: true },
+      expect(mockRefreshTokenService.revokeAllUserTokens).toHaveBeenCalledWith(
+        'user-uuid-inv',
+        mockEntityManager,
       );
       expect(mockPasswordResetTokenRepository.update).toHaveBeenCalledWith(
         { userId: 'user-uuid-inv', used: false },
@@ -755,9 +755,9 @@ describe('UsersService', () => {
       expect(result.temporaryPassword).toHaveLength(16);
       expect((result as any).invitationSent).toBeUndefined();
       expect(await bcrypt.compare(result.temporaryPassword, result.user.passwordHash)).toBe(true);
-      expect(mockRefreshTokenRepository.update).toHaveBeenCalledWith(
-        { userId: 'locked-id', revoked: false },
-        { revoked: true },
+      expect(mockRefreshTokenService.revokeAllUserTokens).toHaveBeenCalledWith(
+        'locked-id',
+        mockEntityManager,
       );
       expect(mockPasswordResetTokenRepository.update).toHaveBeenCalledWith(
         { userId: 'locked-id', used: false },

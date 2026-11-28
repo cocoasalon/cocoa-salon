@@ -115,9 +115,9 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async login(@Req() req: any, @Body() _loginDto: LoginDto) {
     const user = req.user;
+    await this.authService.handleSuccessfulLogin(user);
     const accessToken = await this.authService.issueAccessToken(user);
     const refreshToken = await this.authService.issueRefreshToken(user.id);
-    await this.authService.handleSuccessfulLogin(user);
 
     const rol =
       user.roles && user.roles.length > 0
