@@ -157,5 +157,60 @@ describe('PosSalesController', () => {
         undefined,
       );
     });
+
+    it('debe aceptar encabezado alternativo x-idempotency-key', async () => {
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await controller.checkout(dto, undefined, 'alt-idempotency-uuid', mockUser);
+
+      expect(service.processCheckout).toHaveBeenCalledWith(
+        dto,
+        'user-uuid-1',
+        ['pos:checkout'],
+        'alt-idempotency-uuid',
+      );
+    });
+
+    it('debe procesar pagos con tarjeta (CARD) retornando amountReceived null y change 0', async () => {
+      const cardResponse = {
+        ...mockCheckoutResponse,
+        paymentMethod: PosPaymentMethod.CARD,
+        amountReceived: null,
+        change: 0,
+      };
+      (service.processCheckout as jest.Mock).mockResolvedValueOnce(cardResponse);
+
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CARD,
+        referenceNumber: 'REF-CARD-1234',
+        cardLastFour: '4242',
+        cardBrand: 'VISA',
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['sales:create'] };
+      const result = await controller.checkout(dto, undefined, undefined, mockUser);
+
+      expect(result.data.paymentMethod).toBe(PosPaymentMethod.CARD);
+      expect(result.data.amountReceived).toBeNull();
+      expect(result.data.change).toBe(0);
+    });
   });
 });

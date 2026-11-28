@@ -12,6 +12,7 @@ import {
   IsString,
   ValidateIf,
   Matches,
+  IsDefined,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -41,7 +42,6 @@ export class PosCheckoutDto {
 
   @ApiPropertyOptional({ example: 10, description: 'Porcentaje de descuento global (0 a 100)' })
   @IsOptional()
-  @Type(() => Number)
   @IsNumber({}, { message: 'El porcentaje de descuento debe ser un número válido' })
   @Min(0, { message: 'El porcentaje de descuento debe ser mayor o igual a 0' })
   @Max(100, { message: 'El porcentaje de descuento no puede ser superior a 100' })
@@ -61,9 +61,12 @@ export class PosCheckoutDto {
     description: 'Monto recibido entregado por el cliente (Obligatorio en efectivo CASH)',
   })
   @ValidateIf((o) => o.paymentMethod === PosPaymentMethod.CASH)
+  @IsDefined({ message: 'El monto recibido (amountReceived) es obligatorio para pagos en efectivo (CASH)' })
   @IsNotEmpty({ message: 'El monto recibido (amountReceived) es obligatorio para pagos en efectivo (CASH)' })
-  @Type(() => Number)
-  @IsNumber({}, { message: 'El monto recibido debe ser un número válido' })
+  @IsNumber(
+    { allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 },
+    { message: 'El monto recibido debe ser un número válido con hasta 2 decimales' },
+  )
   @Min(0.01, { message: 'El monto recibido debe ser mayor a 0' })
   amountReceived?: number;
 

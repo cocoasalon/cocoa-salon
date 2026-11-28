@@ -68,8 +68,14 @@ export class PosCheckoutResponseDto {
     dto.customerId = sale.customerId ?? null;
     dto.paymentMethod = (sale.paymentMethod as PosPaymentMethod) ?? PosPaymentMethod.CASH;
     dto.dteType = sale.dteType ?? '01';
-    dto.amountReceived = sale.amountReceived != null ? Number(sale.amountReceived) : null;
-    dto.change = Number(sale.changeAmount ?? 0);
+    dto.amountReceived =
+      dto.paymentMethod === PosPaymentMethod.CASH && sale.amountReceived != null
+        ? Number(sale.amountReceived)
+        : null;
+    dto.change =
+      dto.paymentMethod === PosPaymentMethod.CASH
+        ? Number(sale.changeAmount ?? 0)
+        : 0;
     dto.subtotalAmount = Number(sale.subtotalAmount ?? sale.totalAmount);
     dto.discountPercentage = Number(sale.discountPercentage ?? 0);
     dto.discountAmount = Number(sale.discountAmount ?? 0);

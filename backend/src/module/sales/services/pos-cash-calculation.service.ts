@@ -80,6 +80,8 @@ export class PosCashCalculationService {
     if (receivedCents < totalCents) {
       throw PosDomainException.insufficientPayment(
         `El monto recibido ($${receivedDec.toFixed(2)}) es inferior al total a cobrar ($${totalDec.toFixed(2)})`,
+        totalDec.toNumber(),
+        receivedDec.toNumber(),
       );
     }
 

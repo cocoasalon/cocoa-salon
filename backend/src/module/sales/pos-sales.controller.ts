@@ -85,11 +85,18 @@ export class PosSalesController {
   @ApiOperation({
     summary:
       'Orquestar checkout completo en Punto de Venta (POS) con ticket mixto, validación de pago/efectivo, desglose tributario e idempotencia',
+    description:
+      'Orquesta una venta POS presencial validando ticket mixto, permisos, idempotencia y método de pago (CASH con vuelto exacto, o CARD/TRANSFER sin exigir efectivo). Recalcula y garantiza exactitud de impuestos IVA (13/113) en servidor.',
   })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
     description: 'Clave UUIDv4 para garantizar ejecución atómica e idempotente del checkout',
+  })
+  @ApiHeader({
+    name: 'X-Idempotency-Key',
+    required: false,
+    description: 'Encabezado alternativo de clave UUIDv4 de idempotencia',
   })
   @ApiResponse({
     status: 201,
@@ -98,27 +105,26 @@ export class PosSalesController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Datos de entrada inválidos, malformados o faltante de monto en efectivo',
+    description:
+      'VALIDATION_ERROR: Datos de entrada inválidos, malformados, tipo erróneo en amountReceived (ej. booleano/string) o campos prohibidos manipulados',
   })
   @ApiResponse({
     status: 401,
-    description: 'No autorizado (Token JWT no proporcionado o inválido)',
+    description: 'No autorizado: Token JWT no proporcionado o inválido',
   })
   @ApiResponse({
     status: 403,
-    description: 'Acceso denegado (falta de permisos para pos.checkout.execute o descuentos)',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Cliente o servicio no encontrado en catálogo',
+    description:
+      'Acceso denegado: Requiere permisos sales:create o pos:checkout, o pos.discounts.apply si aplica descuento',
   })
   @ApiResponse({
     status: 409,
-    description: 'Conflicto por stock insuficiente en productos',
+    description: 'Conflicto: Stock insuficiente o colisión de Idempotency-Key en proceso / con payload divergente',
   })
   @ApiResponse({
     status: 422,
-    description: 'Entidad no procesable (ej. monto en efectivo insuficiente o cliente/servicio inactivo)',
+    description:
+      'INSUFFICIENT_PAYMENT: El monto recibido en efectivo es inferior al total definitivo recalculado en servidor, o cliente/servicio inactivo',
   })
   @ApiResponse({
     status: 500,
