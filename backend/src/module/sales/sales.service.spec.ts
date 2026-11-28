@@ -24,6 +24,7 @@ import { PosItemType } from './enums/pos-item-type.enum';
 import { PosPaymentMethod } from './enums/pos-payment-method.enum';
 import { DteType } from './enums/dte-type.enum';
 import { PosTaxCalculationService } from './services/pos-tax-calculation.service';
+import { PosCashCalculationService } from './services/pos-cash-calculation.service';
 
 describe('PosSalesService - Electronic Tax Document (dteType) Persistence & Preconditions', () => {
   let service: PosSalesService;
@@ -63,6 +64,7 @@ describe('PosSalesService - Electronic Tax Document (dteType) Persistence & Prec
       providers: [
         PosSalesService,
         PosTaxCalculationService,
+        PosCashCalculationService,
         {
           provide: getRepositoryToken(Sale),
           useValue: mockSaleRepo,
@@ -194,6 +196,73 @@ describe('PosSalesService - Electronic Tax Document (dteType) Persistence & Prec
       amountReceived: 50.0,
       items: [
         { itemType: PosItemType.SERVICE, serviceId: 'serv-1', unitPrice: 50.0, quantity: 1 },
+      ],
+    };
+
+    await expect(service.processCheckout(dto)).rejects.toThrow(BadRequestException);
+  });
+
+  it('debe procesar el vuelto (changeAmount) y monto recibido mediante PosCashCalculationService con centavos enteros', async () => {
+    const mockServiceEntity: Partial<PosService> = {
+      id: 'serv-1',
+      name: 'Corte de Cabello',
+      status: ServiceStatus.ACTIVE,
+      deletedAt: null,
+    };
+
+    mockQueryRunner.manager.findOne.mockResolvedValue(mockServiceEntity);
+
+    const dto: PosCheckoutDto = {
+      paymentMethod: PosPaymentMethod.CASH,
+      amountReceived: 20.0,
+      items: [
+        { itemType: PosItemType.SERVICE, serviceId: 'serv-1', unitPrice: 17.5, quantity: 1 },
+      ],
+    };
+
+    const result = await service.processCheckout(dto);
+
+    expect(result.amountReceived).toBe(20.0);
+    expect(result.change).toBe(2.5);
+    expect(result.totalAmount).toBe(17.5);
+  });
+
+  it('debe rechazar checkout CASH si el pago recibido es insuficiente (código INSUFFICIENT_PAYMENT)', async () => {
+    const mockServiceEntity: Partial<PosService> = {
+      id: 'serv-1',
+      name: 'Corte de Cabello',
+      status: ServiceStatus.ACTIVE,
+      deletedAt: null,
+    };
+
+    mockQueryRunner.manager.findOne.mockResolvedValue(mockServiceEntity);
+
+    const dto: PosCheckoutDto = {
+      paymentMethod: PosPaymentMethod.CASH,
+      amountReceived: 17.49,
+      items: [
+        { itemType: PosItemType.SERVICE, serviceId: 'serv-1', unitPrice: 17.5, quantity: 1 },
+      ],
+    };
+
+    await expect(service.processCheckout(dto)).rejects.toThrow(UnprocessableEntityException);
+  });
+
+  it('debe rechazar checkout CASH si el monto recibido tiene más de 2 decimales', async () => {
+    const mockServiceEntity: Partial<PosService> = {
+      id: 'serv-1',
+      name: 'Corte de Cabello',
+      status: ServiceStatus.ACTIVE,
+      deletedAt: null,
+    };
+
+    mockQueryRunner.manager.findOne.mockResolvedValue(mockServiceEntity);
+
+    const dto: PosCheckoutDto = {
+      paymentMethod: PosPaymentMethod.CASH,
+      amountReceived: 20.005,
+      items: [
+        { itemType: PosItemType.SERVICE, serviceId: 'serv-1', unitPrice: 17.5, quantity: 1 },
       ],
     };
 
