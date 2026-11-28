@@ -4,6 +4,7 @@ import {
   Body,
   Headers,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -85,11 +86,18 @@ export class PosSalesController {
   @ApiOperation({
     summary:
       'Orquestar checkout completo en Punto de Venta (POS) con ticket mixto, validación de pago/efectivo, desglose tributario e idempotencia',
+    description:
+      'Orquesta una venta POS presencial validando ticket mixto, permisos, idempotencia y método de pago (CASH con vuelto exacto, o CARD/TRANSFER sin exigir efectivo). Recalcula y garantiza exactitud de impuestos IVA (13/113) en servidor.',
   })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
     description: 'Clave UUIDv4 para garantizar ejecución atómica e idempotente del checkout',
+  })
+  @ApiHeader({
+    name: 'X-Idempotency-Key',
+    required: false,
+    description: 'Encabezado alternativo de clave UUIDv4 de idempotencia',
   })
   @ApiResponse({
     status: 201,
@@ -98,27 +106,26 @@ export class PosSalesController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Datos de entrada inválidos, malformados o faltante de monto en efectivo',
+    description:
+      'VALIDATION_ERROR: Datos de entrada inválidos, malformados, tipo erróneo en amountReceived (ej. booleano/string) o campos prohibidos manipulados',
   })
   @ApiResponse({
     status: 401,
-    description: 'No autorizado (Token JWT no proporcionado o inválido)',
+    description: 'No autorizado: Token JWT no proporcionado o inválido',
   })
   @ApiResponse({
     status: 403,
-    description: 'Acceso denegado (falta de permisos para pos.checkout.execute o descuentos)',
-  })
-  @ApiResponse({
-    status: 404,
-    description: 'Cliente o servicio no encontrado en catálogo',
+    description:
+      'Acceso denegado: Requiere permisos sales:create o pos:checkout, o pos.discounts.apply si aplica descuento',
   })
   @ApiResponse({
     status: 409,
-    description: 'Conflicto por stock insuficiente en productos',
+    description: 'Conflicto: Stock insuficiente o colisión de Idempotency-Key en proceso / con payload divergente',
   })
   @ApiResponse({
     status: 422,
-    description: 'Entidad no procesable (ej. monto en efectivo insuficiente o cliente/servicio inactivo)',
+    description:
+      'INSUFFICIENT_PAYMENT: El monto recibido en efectivo es inferior al total definitivo recalculado en servidor, o cliente/servicio inactivo',
   })
   @ApiResponse({
     status: 500,
@@ -130,7 +137,30 @@ export class PosSalesController {
     @Headers('x-idempotency-key') xIdempotencyKeyHeader: string | undefined,
     @CurrentUser() user: any,
   ): Promise<SingleResponse<PosCheckoutResponseDto>> {
-    const idempotencyKey = idempotencyKeyHeader || xIdempotencyKeyHeader;
+    if (
+      idempotencyKeyHeader &&
+      xIdempotencyKeyHeader &&
+      idempotencyKeyHeader.trim() !== xIdempotencyKeyHeader.trim()
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_IDEMPOTENCY_HEADERS',
+        message: 'Los encabezados Idempotency-Key y X-Idempotency-Key no coinciden',
+      });
+    }
+
+    const rawKey = (idempotencyKeyHeader || xIdempotencyKeyHeader)?.trim();
+    if (rawKey) {
+      const UUIDV4_REGEX =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (!UUIDV4_REGEX.test(rawKey)) {
+        throw new BadRequestException({
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          message: 'El encabezado Idempotency-Key debe ser un UUID v4 válido',
+        });
+      }
+    }
+
+    const idempotencyKey = rawKey;
     const userId = user?.id ?? user?.userId ?? undefined;
     const userRoles = user?.roles || (user?.rol ? [user.rol] : []);
     const isAdmin = userRoles.some(

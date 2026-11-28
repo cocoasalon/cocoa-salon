@@ -1,4 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import {
+  ValidationPipe,
+  BadRequestException,
+  HttpStatus,
+} from '@nestjs/common';
 import { PosSalesController } from './pos-sales.controller';
 import { PosSalesService } from './sales.service';
 import { CreatePosSaleDto } from './dto/create-pos-sale.dto';
@@ -120,7 +125,10 @@ describe('PosSalesController', () => {
         ],
       };
 
-      const mockUser = { id: 'user-uuid-1', permissions: ['pos.sales.create', 'pos.discounts.apply'] };
+      const mockUser = {
+        id: 'user-uuid-1',
+        permissions: ['pos.sales.create', 'pos.discounts.apply'],
+      };
       const result = await controller.create(dto, mockUser);
 
       expect(result).toEqual({ data: mockSaleResponse });
@@ -146,8 +154,16 @@ describe('PosSalesController', () => {
         ],
       };
 
-      const mockUser = { id: 'user-uuid-1', permissions: ['pos.sales.create', 'pos.checkout.execute'] };
-      const result = await controller.checkout(dto, undefined, undefined, mockUser);
+      const mockUser = {
+        id: 'user-uuid-1',
+        permissions: ['pos.sales.create', 'pos.checkout.execute'],
+      };
+      const result = await controller.checkout(
+        dto,
+        undefined,
+        undefined,
+        mockUser,
+      );
 
       expect(result).toEqual({ data: mockCheckoutResponse });
       expect(service.processCheckout).toHaveBeenCalledWith(
@@ -156,6 +172,230 @@ describe('PosSalesController', () => {
         ['pos.sales.create', 'pos.checkout.execute'],
         undefined,
       );
+    });
+
+    it('debe aceptar encabezado alternativo x-idempotency-key con UUIDv4 válido', async () => {
+      const validKey = 'a0000000-0000-4000-8000-000000000001';
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await controller.checkout(dto, undefined, validKey, mockUser);
+
+      expect(service.processCheckout).toHaveBeenCalledWith(
+        dto,
+        'user-uuid-1',
+        ['pos:checkout'],
+        validKey,
+      );
+    });
+
+    it('debe rechazar encabezados Idempotency-Key y X-Idempotency-Key contradictorios', async () => {
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await expect(
+        controller.checkout(
+          dto,
+          'a0000000-0000-4000-8000-000000000001',
+          'b0000000-0000-4000-8000-000000000002',
+          mockUser,
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('debe rechazar encabezado de idempotencia si no es un UUIDv4 válido', async () => {
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await expect(
+        controller.checkout(dto, 'not-a-valid-uuid-v4', undefined, mockUser),
+      ).rejects.toThrow();
+    });
+
+    it('debe procesar pagos con tarjeta (CARD) retornando amountReceived null y change 0', async () => {
+      const cardResponse = {
+        ...mockCheckoutResponse,
+        paymentMethod: PosPaymentMethod.CARD,
+        amountReceived: null,
+        change: 0,
+      };
+      (service.processCheckout as jest.Mock).mockResolvedValueOnce(
+        cardResponse,
+      );
+
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CARD,
+        referenceNumber: 'REF-CARD-1234',
+        cardLastFour: '4242',
+        cardBrand: 'VISA',
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['sales:create'] };
+      const result = await controller.checkout(
+        dto,
+        undefined,
+        undefined,
+        mockUser,
+      );
+
+      expect(result.data.paymentMethod).toBe(PosPaymentMethod.CARD);
+      expect(result.data.amountReceived).toBeNull();
+      expect(result.data.change).toBe(0);
+    });
+  });
+
+  describe('Validación HTTP 400 de amountReceived en PosCheckoutDto', () => {
+    let validationPipe: ValidationPipe;
+
+    beforeEach(() => {
+      validationPipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        errorHttpStatusCode: HttpStatus.BAD_REQUEST,
+        exceptionFactory: (errors) => {
+          const formattedErrors = errors.map((error) => {
+            const constraints = error.constraints
+              ? Object.values(error.constraints)
+              : [];
+            return {
+              field: error.property,
+              errors: constraints,
+            };
+          });
+
+          return new BadRequestException({
+            code: 'VALIDATION_ERROR',
+            message: 'Los datos enviados no son válidos',
+            details: formattedErrors,
+          });
+        },
+      });
+    });
+
+    const basePayload = {
+      paymentMethod: PosPaymentMethod.CASH,
+      items: [
+        {
+          itemType: PosItemType.SERVICE,
+          serviceId: 'serv-uuid-1',
+          quantity: 1,
+        },
+      ],
+    };
+
+    const expectValidationError = async (amountReceivedValue: any) => {
+      const payload = {
+        ...basePayload,
+        amountReceived: amountReceivedValue,
+      };
+
+      try {
+        await validationPipe.transform(payload, {
+          type: 'body',
+          metatype: PosCheckoutDto,
+        });
+        fail(
+          `Debería haber fallado con VALIDATION_ERROR para amountReceived: ${amountReceivedValue}`,
+        );
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        const resp = err.getResponse();
+        expect(resp.code).toBe('VALIDATION_ERROR');
+        const fieldError = resp.details?.find(
+          (d: any) => d.field === 'amountReceived',
+        );
+        expect(fieldError).toBeDefined();
+        expect(fieldError.errors.length).toBeGreaterThan(0);
+      }
+    };
+
+    it('debe rechazar cuando amountReceived está ausente (undefined)', async () => {
+      const payload = { ...basePayload };
+      delete (payload as any).amountReceived;
+      try {
+        await validationPipe.transform(payload, {
+          type: 'body',
+          metatype: PosCheckoutDto,
+        });
+        fail('Debería haber fallado para amountReceived ausente');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(BadRequestException);
+        const resp = err.getResponse();
+        expect(resp.code).toBe('VALIDATION_ERROR');
+        const fieldError = resp.details?.find(
+          (d: any) => d.field === 'amountReceived',
+        );
+        expect(fieldError).toBeDefined();
+      }
+    });
+
+    it('debe rechazar cuando amountReceived es null', async () => {
+      await expectValidationError(null);
+    });
+
+    it('debe rechazar cuando amountReceived es string vacío "" o espacios', async () => {
+      await expectValidationError('');
+      await expectValidationError('   ');
+    });
+
+    it('debe rechazar cuando amountReceived es texto no numérico', async () => {
+      await expectValidationError('cien');
+      await expectValidationError('10.50abc');
+    });
+
+    it('debe rechazar booleanos true y false sin coerción silenciosa a número', async () => {
+      await expectValidationError(true);
+      await expectValidationError(false);
+    });
+
+    it('debe rechazar montos negativos y cero (0)', async () => {
+      await expectValidationError(-10.0);
+      await expectValidationError(-0.01);
+      await expectValidationError(0);
+    });
+
+    it('debe rechazar montos con exceso de decimales (> 2 decimales)', async () => {
+      await expectValidationError(10.555);
+      await expectValidationError(20.001);
+      await expectValidationError(50.1234);
     });
   });
 });

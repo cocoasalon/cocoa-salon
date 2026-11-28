@@ -5,6 +5,11 @@ import { PosOrderSummaryDto } from './pos-order-summary.dto';
 import { PosSaleDetailResponseDto } from './pos-sale-response.dto';
 import { TaxClassification } from '../enums/tax-classification.enum';
 
+export interface TransientCashInfo {
+  amountReceived: number | null;
+  change: number;
+}
+
 export class PosCheckoutResponseDto {
   @ApiProperty({ description: 'ID único UUIDv4 de la venta en POS' })
   id!: string;
@@ -60,7 +65,10 @@ export class PosCheckoutResponseDto {
   @ApiProperty()
   createdAt!: Date;
 
-  static fromEntity(sale: Sale): PosCheckoutResponseDto {
+  static fromEntity(
+    sale: Sale,
+    transientCash?: TransientCashInfo,
+  ): PosCheckoutResponseDto {
     const dto = new PosCheckoutResponseDto();
     dto.id = sale.id;
     dto.saleNumber = sale.saleNumber;
@@ -68,8 +76,14 @@ export class PosCheckoutResponseDto {
     dto.customerId = sale.customerId ?? null;
     dto.paymentMethod = (sale.paymentMethod as PosPaymentMethod) ?? PosPaymentMethod.CASH;
     dto.dteType = sale.dteType ?? '01';
-    dto.amountReceived = sale.amountReceived != null ? Number(sale.amountReceived) : null;
-    dto.change = Number(sale.changeAmount ?? 0);
+    dto.amountReceived =
+      dto.paymentMethod === PosPaymentMethod.CASH
+        ? (transientCash?.amountReceived ?? (sale.amountReceived != null ? Number(sale.amountReceived) : null))
+        : null;
+    dto.change =
+      dto.paymentMethod === PosPaymentMethod.CASH
+        ? (transientCash?.change ?? Number(sale.changeAmount ?? 0))
+        : 0;
     dto.subtotalAmount = Number(sale.subtotalAmount ?? sale.totalAmount);
     dto.discountPercentage = Number(sale.discountPercentage ?? 0);
     dto.discountAmount = Number(sale.discountAmount ?? 0);

@@ -227,7 +227,7 @@ describe('PosSalesService - Electronic Tax Document (dteType) Persistence & Prec
     expect(result.totalAmount).toBe(17.5);
   });
 
-  it('debe rechazar checkout CASH si el pago recibido es insuficiente (código INSUFFICIENT_PAYMENT)', async () => {
+  it('debe rechazar checkout CASH si el pago recibido es insuficiente (código INSUFFICIENT_PAYMENT) con detalles y rollback sin persistir', async () => {
     const mockServiceEntity: Partial<PosService> = {
       id: 'serv-1',
       name: 'Corte de Cabello',
@@ -245,7 +245,48 @@ describe('PosSalesService - Electronic Tax Document (dteType) Persistence & Prec
       ],
     };
 
-    await expect(service.processCheckout(dto)).rejects.toThrow(UnprocessableEntityException);
+    expect.assertions(6);
+    try {
+      await service.processCheckout(dto);
+    } catch (err: any) {
+      expect(err).toBeInstanceOf(UnprocessableEntityException);
+      const resp = err.getResponse();
+      expect(resp.code).toBe('INSUFFICIENT_PAYMENT');
+      expect(resp.details[0].field).toBe('amountReceived');
+      expect(resp.details[0].total).toBe(17.5);
+      expect(mockQueryRunner.commitTransaction).not.toHaveBeenCalled();
+      expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalled();
+    }
+  });
+
+  it('debe procesar pagos con CARD o TRANSFER retornando amountReceived null y change 0', async () => {
+    const mockServiceEntity: Partial<PosService> = {
+      id: 'serv-1',
+      name: 'Corte de Cabello',
+      status: ServiceStatus.ACTIVE,
+      deletedAt: null,
+    };
+
+    mockQueryRunner.manager.findOne.mockResolvedValue(mockServiceEntity);
+
+    for (const method of [PosPaymentMethod.CARD, PosPaymentMethod.TRANSFER]) {
+      const dto: PosCheckoutDto = {
+        paymentMethod: method,
+        amountReceived: 100, // residual value should be ignored
+        referenceNumber: 'REF-123456',
+        items: [
+          { itemType: PosItemType.SERVICE, serviceId: 'serv-1', unitPrice: 17.5, quantity: 1 },
+        ],
+      };
+
+      const result = await service.processCheckout(dto);
+
+      expect(result.paymentMethod).toBe(method);
+      expect(result.amountReceived).toBeNull();
+      expect(result.change).toBe(0);
+      expect(result.totalAmount).toBe(17.5);
+      expect(result.dteType).toBe('01');
+    }
   });
 
   it('debe rechazar checkout CASH si el monto recibido tiene más de 2 decimales', async () => {

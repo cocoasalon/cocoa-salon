@@ -105,10 +105,18 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
       dteType: DteType.FACTURA,
     };
 
-    const idempotencyKey = '123e4567-e89b-12d3-a456-426614174999';
+    const idempotencyKey = '123e4567-e89b-42d3-a456-426614174999';
 
-    it('debe retornar la respuesta cacheada en la segunda llamada con la misma Idempotency-Key y payload idéntico', async () => {
-      const expectedHash = createHash('sha256').update(JSON.stringify(validDto)).digest('hex');
+    it('debe rechazar claves de idempotencia que no cumplan formato UUIDv4 estricto antes de iniciar transacción', async () => {
+      await expect(
+        service.processCheckout(validDto, 'user-1', ['pos:checkout'], 'clave-invalida-no-uuid'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockDataSource.createQueryRunner).not.toHaveBeenCalled();
+    });
+
+    it('debe retornar la respuesta cacheada en la segunda llamada con la misma Idempotency-Key y payload idéntico, reconstruyendo amountReceived y change en memoria', async () => {
+      const expectedHash = (service as any).generateRequestHash(validDto, 'user-1');
 
       mockQueryRunner.manager.findOne.mockImplementation((entity, opts) => {
         if (opts?.where?.key === idempotencyKey) {
@@ -117,25 +125,29 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
             requestHash: expectedHash,
             status: CheckoutIdempotencyStatus.COMPLETED,
             response: {
-              saleId: 'sale-999',
-              total: 100,
+              id: 'sale-999',
+              saleNumber: 'SALE-999',
+              paymentMethod: PosPaymentMethod.CASH,
+              status: 'COMPLETED',
+              totalAmount: 100,
+              amountReceived: null,
               change: 0,
             },
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           });
         }
         return Promise.resolve(null);
       });
 
       const res = await service.processCheckout(validDto, 'user-1', ['pos:checkout'], idempotencyKey);
-      expect(res).toEqual({
-        saleId: 'sale-999',
-        total: 100,
-        change: 0,
-      });
+      expect(res.id).toBe('sale-999');
+      expect(res.totalAmount).toBe(100);
+      expect(res.amountReceived).toBe(100);
+      expect(res.change).toBe(0);
       expect(mockQueryRunner.startTransaction).not.toHaveBeenCalled();
     });
 
-    it('debe lanzar ConflictException si se reutiliza la misma Idempotency-Key con un payload diferente', async () => {
+    it('debe lanzar ConflictException (IDEMPOTENCY_CONFLICT) si se reutiliza la misma Idempotency-Key con un payload diferente', async () => {
       mockQueryRunner.manager.findOne.mockImplementation((entity, opts) => {
         if (opts?.where?.key === idempotencyKey) {
           return Promise.resolve({
@@ -143,6 +155,7 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
             requestHash: 'different-hash-123',
             status: CheckoutIdempotencyStatus.COMPLETED,
             response: {},
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           });
         }
         return Promise.resolve(null);
@@ -151,6 +164,145 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
       await expect(
         service.processCheckout(validDto, 'user-1', ['pos:checkout'], idempotencyKey),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe aislar por usuario (actorId) lanzando IDEMPOTENCY_CONFLICT si otro usuario envía la misma clave', async () => {
+      const hashUser1 = (service as any).generateRequestHash(validDto, 'user-1');
+
+      mockQueryRunner.manager.findOne.mockImplementation((entity, opts) => {
+        if (opts?.where?.key === idempotencyKey) {
+          return Promise.resolve({
+            key: idempotencyKey,
+            requestHash: hashUser1,
+            status: CheckoutIdempotencyStatus.COMPLETED,
+            response: { id: 'sale-1', totalAmount: 100 },
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+      await expect(
+        service.processCheckout(validDto, 'user-2', ['pos:checkout'], idempotencyKey),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe lanzar IDEMPOTENCY_CONFLICT si cambia amountReceived, ítems o discountPercentage con la misma clave', async () => {
+      const originalHash = (service as any).generateRequestHash(validDto, 'user-1');
+
+      mockQueryRunner.manager.findOne.mockImplementation((entity, opts) => {
+        if (opts?.where?.key === idempotencyKey) {
+          return Promise.resolve({
+            key: idempotencyKey,
+            requestHash: originalHash,
+            status: CheckoutIdempotencyStatus.COMPLETED,
+            response: { id: 'sale-1', totalAmount: 100 },
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+      // Cambio en amountReceived
+      await expect(
+        service.processCheckout(
+          { ...validDto, amountReceived: 150 },
+          'user-1',
+          ['pos:checkout'],
+          idempotencyKey,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      // Cambio en ítems
+      await expect(
+        service.processCheckout(
+          {
+            ...validDto,
+            items: [{ ...validDto.items[0], quantity: 5 }],
+          },
+          'user-1',
+          ['pos:checkout'],
+          idempotencyKey,
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      // Cambio en discountPercentage
+      await expect(
+        service.processCheckout(
+          { ...validDto, discountPercentage: 10 },
+          'user-1',
+          ['pos:checkout', 'pos.discounts.apply'],
+          idempotencyKey,
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe responder CHECKOUT_ALREADY_PROCESSING si la clave ya está en proceso dentro de la ventana de 24h', async () => {
+      const hash = (service as any).generateRequestHash(validDto, 'user-1');
+      mockQueryRunner.manager.findOne.mockResolvedValueOnce({
+        key: idempotencyKey,
+        requestHash: hash,
+        status: CheckoutIdempotencyStatus.PROCESSING,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      });
+
+      await expect(
+        service.processCheckout(validDto, 'user-1', ['pos:checkout'], idempotencyKey),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('debe manejar colisión concurrente PostgreSQL 23505 y retornar replay si el registro concurrentemente completó', async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce(null) // Primer lookup fuera de tx: no existe
+        .mockResolvedValueOnce({ // Lookup tras colisión 23505: ya completó
+          key: idempotencyKey,
+          requestHash: (service as any).generateRequestHash(validDto, 'user-1'),
+          status: CheckoutIdempotencyStatus.COMPLETED,
+          response: {
+            id: 'sale-concurrent-1',
+            totalAmount: 100,
+            amountReceived: null,
+            change: 0,
+          },
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+
+      mockQueryRunner.manager.save.mockImplementationOnce(async (entityClass) => {
+        const error: any = new Error('duplicate key value violates unique constraint');
+        error.code = '23505';
+        throw error;
+      });
+
+      const res = await service.processCheckout(validDto, 'user-1', ['pos:checkout'], idempotencyKey);
+      expect(res.id).toBe('sale-concurrent-1');
+      expect(res.amountReceived).toBe(100);
+      expect(res.change).toBe(0);
+      expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(mockQueryRunner.release).toHaveBeenCalled();
+    });
+
+    it('debe manejar colisión concurrente PostgreSQL 23505 y lanzar CHECKOUT_ALREADY_PROCESSING si sigue en curso', async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce(null) // Primer lookup fuera de tx
+        .mockResolvedValueOnce({ // Lookup tras colisión: aún en PROCESSING
+          key: idempotencyKey,
+          requestHash: (service as any).generateRequestHash(validDto, 'user-1'),
+          status: CheckoutIdempotencyStatus.PROCESSING,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+
+      mockQueryRunner.manager.save.mockImplementationOnce(async () => {
+        const error: any = new Error('duplicate key value violates unique constraint');
+        error.code = '23505';
+        throw error;
+      });
+
+      await expect(
+        service.processCheckout(validDto, 'user-1', ['pos:checkout'], idempotencyKey),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(mockQueryRunner.release).toHaveBeenCalled();
     });
 
     it('debe limpiar la clave de idempotency en rollback si ocurre un fallo durante la transacción', async () => {
@@ -164,6 +316,7 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
       ).rejects.toThrow(ConflictException);
 
       expect(mockQueryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(mockQueryRunner.release).toHaveBeenCalled();
     });
   });
 
