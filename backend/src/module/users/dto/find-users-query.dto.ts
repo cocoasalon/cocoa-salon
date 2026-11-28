@@ -2,6 +2,7 @@ import {
   IsOptional,
   IsInt,
   Min,
+  Max,
   IsString,
   IsBoolean,
   IsUUID,
@@ -19,13 +20,16 @@ export class FindUsersQueryDto {
   @Type(() => Number)
   @IsInt({ message: 'El límite debe ser un número entero' })
   @Min(1, { message: 'El límite debe ser mayor o igual a 1' })
+  @Max(100, { message: 'El límite máximo es 100' })
   limit?: number = 10;
 
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString({ message: 'El término de búsqueda debe ser una cadena de texto' })
   search?: string;
 
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString({ message: 'El correo de búsqueda debe ser una cadena de texto' })
   email?: string;
 
