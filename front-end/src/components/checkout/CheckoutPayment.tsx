@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, type ReactNode } from "react";
 import {
@@ -8,7 +8,6 @@ import {
 } from "lucide-react";
 
 export type PaymentMethod =
-  | "PAGADITO"
   | "PAY_AT_STORE"
   | "CARD";
 
@@ -24,20 +23,24 @@ export interface PaymentData {
 }
 
 interface CheckoutPaymentProps {
-  onContinue?: (payment: PaymentData) => void;
+  onContinue?: (payment: PaymentData | null) => void;
+  onValidationError?: (message: string, fieldId: string) => void;
   isSubmitting?: boolean;
-  confirmationDisabled?: boolean;
   confirmationFields?: ReactNode;
+  initialMethod?: PaymentMethod | null;
+  onMethodChange?: (method: PaymentMethod) => void;
 }
 
 export default function CheckoutPayment({
   onContinue,
+  onValidationError,
   isSubmitting = false,
-  confirmationDisabled = false,
   confirmationFields,
+  initialMethod,
+  onMethodChange,
 }: CheckoutPaymentProps) {
   const [method, setMethod] =
-    useState<PaymentMethod | null>(null);
+    useState<PaymentMethod | null>(initialMethod ?? null);
 
   const [cardNumber, setCardNumber] =
     useState("");
@@ -61,9 +64,8 @@ export default function CheckoutPayment({
   const selectMethod = (
     next: PaymentMethod,
   ) => {
-    if (next === "PAGADITO") return;
-
     setMethod(next);
+    onMethodChange?.(next);
     setErrors({});
   };
 
@@ -170,7 +172,11 @@ export default function CheckoutPayment({
 };
 
   const handleContinue = () => {
-    if (!method || !onContinue) return;
+    if (!onContinue) return;
+    if (!method) {
+      onContinue(null);
+      return;
+    }
 
     /*
      * Pago en local:
@@ -185,8 +191,8 @@ export default function CheckoutPayment({
     }
 
     /*
-     * Validación simulada de tarjeta.
-     * No existe lógica bancaria real.
+     * ValidaciÃ³n simulada de tarjeta.
+     * No existe lÃ³gica bancaria real.
      */
     const newErrors: {
       cardNumber?: string;
@@ -197,7 +203,7 @@ export default function CheckoutPayment({
 
     if (!cardNumber.trim()) {
       newErrors.cardNumber =
-        "Ingresa el número de tarjeta";
+        "Ingresa el nÃºmero de tarjeta";
     }
 
     if (!holderName.trim()) {
@@ -210,21 +216,32 @@ export default function CheckoutPayment({
     "Ingresa la fecha de vencimiento";
 } else if (!isValidExpiration(expiration)) {
   newErrors.expiration =
-    "Ingresa una fecha de vencimiento válida";
+    "Ingresa una fecha de vencimiento vÃ¡lida";
 }
 
     if (!cvv.trim()) {
       newErrors.cvv =
-        "Ingresa el código de seguridad";
+        "Ingresa el cÃ³digo de seguridad";
     }
 
     setErrors(newErrors);
 
     /*
-     * Si falta algún campo,
+     * Si falta algÃºn campo,
      * no avanzamos.
      */
     if (Object.keys(newErrors).length > 0) {
+      const firstInvalidField = (
+        ["cardNumber", "holderName", "expiration", "cvv"] as const
+      ).find((field) => Boolean(newErrors[field]));
+
+      if (firstInvalidField) {
+        onValidationError?.(
+          newErrors[firstInvalidField]!,
+          firstInvalidField,
+        );
+      }
+
       return;
     }
 
@@ -249,16 +266,7 @@ export default function CheckoutPayment({
       </p>
 
       <MethodRow
-        label="pagadito"
-        disabled
-        expanded={false}
-        onClick={() =>
-          selectMethod("PAGADITO")
-        }
-      />
-
-      <MethodRow
-        label="pago en local"
+        label="Pago en local"
         expanded={
           method === "PAY_AT_STORE"
         }
@@ -268,7 +276,7 @@ export default function CheckoutPayment({
       />
 
       <MethodRow
-        label="pago con tarjeta"
+        label="Pago con tarjeta"
         expanded={method === "CARD"}
         onClick={() =>
           selectMethod("CARD")
@@ -281,6 +289,7 @@ export default function CheckoutPayment({
 
           <div className="flex flex-col gap-3">
             <TextInput
+              id="cardNumber"
               label="Número de tarjeta"
               placeholder="1234 5678 9012 4521"
               value={cardNumber}
@@ -305,6 +314,7 @@ export default function CheckoutPayment({
             />
 
             <TextInput
+              id="holderName"
               label="Nombre en la tarjeta"
               placeholder="Nombre completo como aparece en la tarjeta"
               value={holderName}
@@ -323,6 +333,7 @@ export default function CheckoutPayment({
 
             <div className="grid grid-cols-2 gap-3">
               <TextInput
+              id="expiration"
                 label="Fecha de vencimiento"
                 placeholder="MM / AA"
                 value={expiration}
@@ -334,6 +345,7 @@ export default function CheckoutPayment({
               />
 
               <TextInput
+              id="cvv"
                 label="Código de seguridad"
                 placeholder="123"
                 value={cvv}
@@ -360,13 +372,12 @@ export default function CheckoutPayment({
       </MethodRow>
 
       {method && confirmationFields}
-      {method && (
-  <button
+      <button
     type="button"
     onClick={handleContinue}
-    disabled={isSubmitting || confirmationDisabled}
+    disabled={isSubmitting}
     className={`mt-2 w-full rounded-md py-3 text-sm font-medium text-white transition ${
-      isSubmitting || confirmationDisabled
+      isSubmitting
         ? "cursor-not-allowed bg-gray-400"
         : "bg-brand-primary hover:bg-brand-primary-hover"
     }`}
@@ -375,7 +386,6 @@ export default function CheckoutPayment({
       ? "Procesando compra..."
       : "Finalizar compra"}
   </button>
-)}
     </div>
   );
 }
@@ -397,8 +407,8 @@ function MethodRow({
     <div
       className={`rounded-md border ${
         expanded
-          ? "border-brand-primary"
-          : "border-gray-900"
+          ? "border-[#c5a45d]"
+          : "border-[#dedbd3]"
       }`}
     >
       <button
@@ -437,6 +447,7 @@ function MethodRow({
 }
 
 function TextInput({
+  id,
   label,
   placeholder,
   value,
@@ -446,6 +457,7 @@ function TextInput({
   onChange,
 }: {
   label: string;
+  id: string;
   placeholder?: string;
   value: string;
   error?: string;
@@ -461,6 +473,7 @@ function TextInput({
 
       <div className="relative">
         <input
+          id={id}
           value={value}
           placeholder={placeholder}
           maxLength={maxLength}
@@ -468,12 +481,12 @@ function TextInput({
             onChange(e.target.value)
           }
           aria-invalid={Boolean(error)}
-          className={`w-full rounded-md border bg-white px-4 py-2.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none focus:ring-2 ${
+          className={`w-full rounded-md border bg-white px-4 py-3.5 text-sm text-[#29251f] placeholder:text-[#a49a87] transition-colors focus:outline-none focus:ring-2 ${
             icon ? "pr-20" : ""
           } ${
             error
               ? "border-red-400 focus:border-red-400 focus:ring-red-100"
-              : "border-gray-900 focus:border-brand-primary focus:ring-brand-primary/15"
+              : "border-[#dedbd3] focus:border-[#c5a45d] focus:ring-brand-primary/15"
           }`}
         />
 
@@ -492,3 +505,7 @@ function TextInput({
     </div>
   );
 }
+
+
+
+

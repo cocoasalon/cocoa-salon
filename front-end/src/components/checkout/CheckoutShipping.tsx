@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   useEffect,
@@ -23,6 +23,7 @@ interface CheckoutShippingProps {
   deliveryType: DeliveryType;
   onDeliveryTypeChange: (value: DeliveryType) => void;
   onDataChange?: (data: ShippingData) => void;
+  initialData?: ShippingData;
 }
 
 export interface ShippingData {
@@ -51,16 +52,17 @@ export default function CheckoutShipping({
   deliveryType,
   onDeliveryTypeChange,
   onDataChange,
+  initialData,
 }: CheckoutShippingProps) {
-  const hasUserEditedShippingRef = useRef(false);
+  const hasUserEditedShippingRef = useRef(initialData !== undefined);
   const hasPrefilledPrimaryAddressRef = useRef(false);
 
-  const [departmentId, setDepartmentId] = useState("");
-  const [districtId, setDistrictId] = useState("");
-  const [addressLine, setAddressLine] = useState("");
-  const [city, setCity] = useState("");
-  const [saveInfo, setSaveInfo] = useState(false);
-  const [branchId, setBranchId] = useState("");
+  const [departmentId, setDepartmentId] = useState(initialData?.departmentId ?? "");
+  const [districtId, setDistrictId] = useState(initialData?.districtId ?? "");
+  const [addressLine, setAddressLine] = useState(initialData?.addressLine ?? "");
+  const [city, setCity] = useState(initialData?.city ?? "");
+  const [saveInfo, setSaveInfo] = useState(initialData?.saveInfo ?? false);
+  const [branchId, setBranchId] = useState(initialData?.branchId ?? "");
   const [departments, setDepartments] = useState<CheckoutCatalogOption[]>([]);
   const [districts, setDistricts] = useState<CheckoutCatalogOption[]>([]);
   const [branches, setBranches] = useState<CheckoutBranchOption[]>([]);
@@ -392,12 +394,12 @@ export default function CheckoutShipping({
       {/* DOMICILIO */}
 
       {deliveryType === "HOME_DELIVERY" && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="departmentId"
-                className="mb-1 block text-sm font-medium text-gray-700"
+                className="mb-1.5 block text-sm font-semibold text-[#51483b]"
               >
                 Departamento
               </label>
@@ -411,7 +413,7 @@ export default function CheckoutShipping({
                     e.target.value,
                   )
                 }
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15"
+                className="w-full rounded-md border border-[#dedbd3] bg-white px-3 py-3.5 text-sm text-[#29251f] outline-none transition-colors focus:border-[#c5a45d] focus:ring-2 focus:ring-[#c5a45d]/15"
               >
                 <option value="">
                   Selecciona un departamento
@@ -433,7 +435,7 @@ export default function CheckoutShipping({
             <div>
               <label
                 htmlFor="districtId"
-                className="mb-1 block text-sm font-medium text-gray-700"
+                className="mb-1.5 block text-sm font-semibold text-[#51483b]"
               >
                 Distrito
               </label>
@@ -447,7 +449,7 @@ export default function CheckoutShipping({
                     e.target.value,
                   )
                 }
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15"
+                className="w-full rounded-md border border-[#dedbd3] bg-white px-3 py-3.5 text-sm text-[#29251f] outline-none transition-colors focus:border-[#c5a45d] focus:ring-2 focus:ring-[#c5a45d]/15"
               >
                 <option value="">
                   Selecciona un distrito
@@ -471,7 +473,7 @@ export default function CheckoutShipping({
             <div>
               <label
                 htmlFor="addressLine"
-                className="mb-1 block text-sm font-medium text-gray-700"
+                className="mb-1.5 block text-sm font-semibold text-[#51483b]"
               >
                 Dirección
               </label>
@@ -487,14 +489,14 @@ export default function CheckoutShipping({
                   )
                 }
                 placeholder="Dirección de entrega"
-                className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15"
+                className="w-full rounded-md border border-[#dedbd3] px-3 py-3.5 text-sm text-[#29251f] outline-none placeholder:text-[#a49a87] transition-colors focus:border-[#c5a45d] focus:ring-2 focus:ring-[#c5a45d]/15"
               />
             </div>
 
             <div>
               <label
                 htmlFor="city"
-                className="mb-1 block text-sm font-medium text-gray-700"
+                className="mb-1.5 block text-sm font-semibold text-[#51483b]"
               >
                 Ciudad
               </label>
@@ -508,12 +510,12 @@ export default function CheckoutShipping({
                   handleCityChange(e.target.value)
                 }
                 placeholder="Ciudad"
-                className="w-full rounded-md border border-gray-300 px-3 py-2.5 text-sm text-gray-700 outline-none placeholder:text-gray-400 focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15"
+                className="w-full rounded-md border border-[#dedbd3] px-3 py-3.5 text-sm text-[#29251f] outline-none placeholder:text-[#a49a87] transition-colors focus:border-[#c5a45d] focus:ring-2 focus:ring-[#c5a45d]/15"
               />
             </div>
           </div>
 
-          {/* GUARDAR INFORMACIÓN */}
+          {/* GUARDAR INFORMACIÃ“N */}
 
           <label className="flex items-start gap-2 text-sm text-gray-600">
             <input
@@ -542,7 +544,7 @@ export default function CheckoutShipping({
         <div>
           <label
             htmlFor="branchId"
-            className="mb-1 block text-sm font-medium text-gray-700"
+            className="mb-1.5 block text-sm font-semibold text-[#51483b]"
           >
             Sucursal
           </label>
@@ -557,7 +559,7 @@ export default function CheckoutShipping({
               name="branchId"
               value={branchId}
               onChange={(event) => handleBranchChange(event.target.value)}
-              className="w-full appearance-none rounded-md border border-gray-300 bg-white py-2.5 pl-10 pr-3 text-sm text-gray-700 outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15"
+              className="w-full appearance-none rounded-md border border-[#dedbd3] bg-white py-3.5 pl-10 pr-3 text-sm text-[#29251f] outline-none transition-colors focus:border-[#c5a45d] focus:ring-2 focus:ring-[#c5a45d]/15"
             >
               <option value="">
                 Selecciona una sucursal
@@ -639,3 +641,6 @@ export default function CheckoutShipping({
     </div>
   );
 }
+
+
+

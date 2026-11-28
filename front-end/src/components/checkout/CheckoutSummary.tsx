@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 import { ChevronDown, ShoppingBag } from "lucide-react";
@@ -27,18 +27,18 @@ export default function CheckoutSummary({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <aside className="h-fit rounded-lg border border-gray-200 bg-white lg:sticky lg:top-24">
+    <aside className="h-fit rounded-md border border-[#dedbd3] bg-white p-4 shadow-[0_2px_10px_rgba(0,0,0,0.025)] lg:sticky lg:top-24 lg:p-5">
       <button
         type="button"
         onClick={() => setMobileOpen((value) => !value)}
         aria-expanded={mobileOpen}
         aria-controls="checkout-summary-panel"
-        className="flex w-full items-center justify-between px-5 py-3 text-sm text-gray-500 lg:hidden"
+        className="flex w-full items-center justify-between py-2 text-left font-serif text-lg font-semibold text-[#29251f] lg:hidden"
       >
-        Resumen
+        Resumen del pedido
 
         <ChevronDown
-          className={`h-4 w-4 transition-transform ${
+          className={`h-5 w-5 text-[#8b7955] transition-transform ${
             mobileOpen ? "rotate-180" : ""
           }`}
           aria-hidden="true"
@@ -49,18 +49,21 @@ export default function CheckoutSummary({
         id="checkout-summary-panel"
         className={`${
           mobileOpen ? "block" : "hidden"
-        } border-t border-gray-100 px-5 py-5 lg:block lg:border-t-0`}
+        } border-t border-[#eeeae2] pt-4 lg:block lg:border-0 lg:pt-0`}
       >
+        <h2 className="mb-5 hidden font-serif text-xl font-semibold text-[#29251f] lg:block">
+          Resumen del pedido
+        </h2>
+
         {items.length > 0 && (
-          <ul className="mb-5 max-h-72 space-y-3 overflow-y-auto border-b border-gray-200 pb-5">
+          <ul className="mb-5 max-h-72 space-y-4 overflow-y-auto border-b border-[#e8e4dc] pb-5">
             {items.map((item) => (
               <li
                 key={item.id}
                 className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3"
               >
-                <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md bg-brand-surface-muted">
+                <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md bg-[#f7f5f0]">
                   {item.imageUrl ? (
-                    // Las imágenes del catálogo pueden ser locales o provenir del backend.
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={item.imageUrl}
@@ -69,22 +72,22 @@ export default function CheckoutSummary({
                     />
                   ) : (
                     <ShoppingBag
-                      className="h-6 w-6 text-gray-400"
+                      className="h-6 w-6 text-[#a49a87]"
                       aria-hidden="true"
                     />
                   )}
                 </div>
 
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-gray-900">
+                  <p className="line-clamp-2 text-sm font-medium text-[#29251f]">
                     {item.name}
                   </p>
-                  <p className="mt-1 text-xs text-gray-500">
+                  <p className="mt-1 text-xs text-[#81796d]">
                     Cantidad: {item.quantity}
                   </p>
                 </div>
 
-                <p className="text-sm font-semibold text-gray-900">
+                <p className="text-sm font-semibold text-[#29251f]">
                   ${item.total.toFixed(2)}
                 </p>
               </li>
@@ -92,39 +95,43 @@ export default function CheckoutSummary({
           </ul>
         )}
 
-        <div className="rounded-md border border-gray-200 p-4">
-          <p className="mb-4 text-sm font-semibold text-gray-800">
-            Resumen del pedido
-          </p>
-
+        <div className="space-y-4">
           <dl className="flex flex-col gap-3 text-sm">
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between gap-3 text-[#716b62]">
               <dt>Subtotal</dt>
-              <dd>${preview?.subtotal ?? "0.00"}</dd>
+              <dd className="tabular-nums text-[#29251f]">
+                ${preview?.subtotal ?? "0.00"}
+              </dd>
             </div>
 
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between gap-3 text-[#716b62]">
               <dt>Descuento</dt>
-              <dd>-${preview?.discountTotal ?? "0.00"}</dd>
+              <dd className="tabular-nums text-[#29251f]">
+                -${preview?.discountTotal ?? "0.00"}
+              </dd>
             </div>
 
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between gap-3 text-[#716b62]">
               <dt>Envío</dt>
-              <dd>
+              <dd className="tabular-nums text-[#29251f]">
                 ${preview?.shippingTotal ?? "0.00"}
               </dd>
             </div>
           </dl>
 
-          <div className="my-4 border-t border-gray-200" />
+          <div className="border-t border-[#e8e4dc]" />
 
-          <div className="flex justify-between text-sm font-semibold text-gray-900">
-            <span>Total a pagar:</span>
-            <span>${preview?.total ?? "0.00"}</span>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm font-semibold text-[#29251f]">
+              Total a pagar
+            </span>
+            <span className="text-xl font-bold tabular-nums text-[#29251f]">
+              ${preview?.total ?? "0.00"}
+            </span>
           </div>
 
           {preview?.freeShippingApplied && (
-            <p className="mt-2 text-xs text-green-600">
+            <p className="text-xs font-medium text-green-700">
               Envío gratis aplicado
             </p>
           )}
@@ -132,7 +139,7 @@ export default function CheckoutSummary({
           <button
             type="button"
             onClick={onContinue}
-            className="mt-4 w-full rounded-md bg-brand-primary py-2.5 text-sm font-medium text-brand-text-claro transition hover:bg-brand-primary-hover"
+            className="w-full rounded-md bg-[#17151a] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#39343d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c5a45d]"
           >
             Continuar
           </button>

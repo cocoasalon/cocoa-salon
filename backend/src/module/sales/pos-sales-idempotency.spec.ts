@@ -12,6 +12,7 @@ import { DteType } from './enums/dte-type.enum';
 import { PosDomainException } from './exceptions/pos-domain.exception';
 import { CheckoutIdempotencyStatus } from '../orders/enums/checkout-idempotency-status.enum';
 import { PosTaxCalculationService } from './services/pos-tax-calculation.service';
+import { PosCashCalculationService } from './services/pos-cash-calculation.service';
 import { Sale } from './entities/sale.entity';
 import { SaleDetail } from './entities/sale-detail.entity';
 import { SalePayment } from './entities/sale-payment.entity';
@@ -65,6 +66,7 @@ describe('POS Security, Idempotency and Mass Assignment Specification', () => {
       providers: [
         PosSalesService,
         PosTaxCalculationService,
+        PosCashCalculationService,
         { provide: getRepositoryToken(Sale), useValue: {} },
         { provide: getRepositoryToken(SaleDetail), useValue: {} },
         { provide: getRepositoryToken(SalePayment), useValue: {} },

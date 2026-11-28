@@ -147,7 +147,7 @@ interface CurrentSaleProps {
   readonly onPaymentMethodChange: (
     method: PaymentMethod,
   ) => void;
-  readonly checkoutError: string | null;
+          readonly checkoutError: string | null;
   readonly checkoutLoading: boolean;
   readonly onCheckout: () => void;
   readonly discountPercentage: number;
@@ -188,16 +188,23 @@ export function CurrentSale({
   onDiscountChange,
   onCancel,
 }: CurrentSaleProps) {
-  const subtotal = cart.reduce(
-    (sum, line) => sum + line.subtotal,
+  const subtotalCents = cart.reduce(
+    (sum, line) => sum + Math.round(line.subtotal * 100),
     0,
   );
-  const discountAmount = subtotal * (discountPercentage / 100);
-  const total = Math.max(0, subtotal - discountAmount);
-  const taxIncluded = total - total / 1.13;
 
-  const saleIsValid =
-    cart.length > 0 && paymentMethod !== null;
+  const discountCents = Math.round(
+    subtotalCents * discountPercentage / 100,
+  );
+
+  const totalCents = Math.max(0, subtotalCents - discountCents);
+
+  const subtotal = subtotalCents / 100;
+  const discountAmount = discountCents / 100;
+  const total = totalCents / 100;
+  const taxIncluded = Math.round(totalCents * 13 / 113) / 100;
+
+  const saleIsValid = cart.length > 0 && paymentMethod !== null && paymentMethod !== "CASH";
 
   return (
     <aside
@@ -440,8 +447,7 @@ export function CurrentSale({
             })}
           </div>
         </div>
-
-        {checkoutError && (
+                {checkoutError && (
           <div role="alert" className="mb-4 rounded-lg bg-[#FEF3F2] p-3 text-xs text-[#B42318]">
             {checkoutError}
           </div>
@@ -478,3 +484,7 @@ export function CurrentSale({
     </aside>
   );
 }
+
+
+
+

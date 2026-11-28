@@ -45,6 +45,7 @@ import {
   PosTaxCalculationService,
   TaxCalculationLineInput,
 } from './services/pos-tax-calculation.service';
+import { PosCashCalculationService } from './services/pos-cash-calculation.service';
 
 interface PreparedItem {
   itemType: PosItemType;
@@ -73,6 +74,7 @@ export class PosSalesService {
     private readonly customerRepository: Repository<Customer>,
     private readonly posCartLineValidator: PosCartLineValidator,
     private readonly posTaxCalculationService: PosTaxCalculationService,
+    private readonly posCashCalculationService: PosCashCalculationService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -523,14 +525,18 @@ export class PosSalesService {
       let changeAmount = 0;
 
       if (paymentMethod === PosPaymentMethod.CASH) {
-        const received = amountReceived ?? 0;
-        if (received < summary.total) {
-          throw new UnprocessableEntityException(
-            `El monto recibido ($${received.toFixed(2)}) es inferior al total a cobrar ($${summary.total.toFixed(2)})`,
-          );
+        if (amountReceived === undefined || amountReceived === null) {
+          throw new BadRequestException({
+            code: 'INVALID_NUMERIC_VALUE',
+            message: 'El monto recibido (amountReceived) es obligatorio para pagos en efectivo (CASH)',
+          });
         }
-        finalAmountReceived = received;
-        changeAmount = Number((received - summary.total).toFixed(2));
+        const cashCalc = this.posCashCalculationService.calculate(
+          summary.total,
+          amountReceived,
+        );
+        finalAmountReceived = cashCalc.amountReceived;
+        changeAmount = cashCalc.change;
       }
 
       // 8. Crear entidad Sale

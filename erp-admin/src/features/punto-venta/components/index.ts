@@ -9,3 +9,5 @@ export { ProductVariantModal } from "./ProductVariantModal";
 
 export { ServiceSaleForm } from "./ServiceSaleForm";
 export { ServiceManagerModal } from "./ServiceManagerModal";
+
+export { CashPaymentModal } from "./CashPaymentModal";

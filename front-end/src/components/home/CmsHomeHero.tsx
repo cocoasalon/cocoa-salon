@@ -1,19 +1,9 @@
-"use client";
+﻿"use client";
 
-import {
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { useState, type ReactNode } from "react";
 
 import HomeHero, { type HomeHeroBanner } from "@/components/home/HomeHero";
 import { getPublicHeroBanners } from "@/services/content/public-content.service";
-
-type HeroStatus =
-  | "loading"
-  | "ready"
-  | "empty"
-  | "error";
 
 function HeroStateShell({
   children,
@@ -42,91 +32,43 @@ function HeroStateShell({
   );
 }
 
-export default function CmsHomeHero() {
-  const [banners, setBanners] = useState<HomeHeroBanner[]>([]);
-  const [status, setStatus] =
-    useState<HeroStatus>("loading");
+export default function CmsHomeHero({
+  initialBanners,
+  initialError,
+}: {
+  initialBanners: HomeHeroBanner[];
+  initialError: boolean;
+}) {
+  const [banners, setBanners] = useState(initialBanners);
+  const [status, setStatus] = useState<"ready" | "empty" | "error">(
+    initialError ? "error" : initialBanners.length > 0 ? "ready" : "empty",
+  );
 
-  const [retryCount, setRetryCount] =
-    useState(0);
+  const retry = async () => {
+    setStatus("error");
 
-  useEffect(() => {
-    const controller = new AbortController();
+    try {
+      const content = await getPublicHeroBanners(undefined);
+      const validBanners = (content ?? []).flatMap((banner) => {
+        const imageSrc = banner.desktopImageUrl || banner.image?.publicUrl;
 
-    async function loadBanners() {
-      setStatus("loading");
-      setBanners([]);
+        if (!imageSrc) return [];
 
-      try {
-        const content = await getPublicHeroBanners(controller.signal);
+        return [{
+          id: banner.id,
+          imageSrc,
+          mobileImageSrc: banner.mobileImageUrl || undefined,
+          imageAlt: banner.image?.alt || "Banner promocional de Cocoa Salon",
+          href: banner.link ?? undefined,
+        }];
+      });
 
-        if (!content) {
-          setStatus("empty");
-          setBanners([]);
-          return;
-        }
-
-        const validBanners = content
-          .flatMap((banner) => {
-            const imageSrc = banner.desktopImageUrl || banner.image?.publicUrl;
-            if (!imageSrc) return [];
-
-            return [{
-              id: banner.id,
-              imageSrc,
-              mobileImageSrc: banner.mobileImageUrl || undefined,
-              imageAlt: banner.image?.alt || "Banner promocional de Cocoa Salon",
-              href: banner.link ?? undefined,
-            }];
-          });
-
-        setBanners(validBanners);
-        setStatus(
-          validBanners.length > 0
-            ? "ready"
-            : "empty",
-        );
-      } catch (error) {
-        if (
-          error instanceof DOMException &&
-          error.name === "AbortError"
-        ) {
-          return;
-        }
-
-        setBanners([]);
-        setStatus("error");
-      }
+      setBanners(validBanners);
+      setStatus(validBanners.length > 0 ? "ready" : "empty");
+    } catch {
+      setStatus("error");
     }
-
-    void loadBanners();
-
-    return () => controller.abort();
-  }, [retryCount]);
-
-  if (status === "loading") {
-    return (
-      <HeroStateShell
-        role="status"
-        ariaLive="polite"
-        ariaBusy
-      >
-        <span className="sr-only">
-          Cargando contenido principal...
-        </span>
-        <div
-          aria-hidden="true"
-          className="grid w-full max-w-2xl gap-4"
-        >
-          <div className="h-3 w-32 animate-pulse rounded bg-brand-surface-muted" />
-          <div className="h-8 w-3/4 animate-pulse rounded bg-brand-surface-muted" />
-          <div className="h-4 w-full animate-pulse rounded bg-brand-surface-muted" />
-          <div className="h-4 w-2/3 animate-pulse rounded bg-brand-surface-muted" />
-          <div className="mt-2 h-10 w-36 animate-pulse rounded bg-brand-surface-muted" />
-        </div>
-      </HeroStateShell>
-    );
-  }
+  };
 
   if (status === "empty") {
     return (
@@ -147,9 +89,7 @@ export default function CmsHomeHero() {
           </p>
           <button
             type="button"
-            onClick={() =>
-              setRetryCount((current) => current + 1)
-            }
+            onClick={() => void retry()}
             className="mt-4 inline-flex h-9 items-center justify-center rounded-md border border-brand-primary px-4 text-sm font-semibold text-brand-primary transition hover:bg-brand-action-secondary-hover"
           >
             Reintentar

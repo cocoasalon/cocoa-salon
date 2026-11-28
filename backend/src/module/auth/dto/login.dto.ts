@@ -1,8 +1,12 @@
-import { IsString, IsNotEmpty, MaxLength, MinLength } from 'class-validator';
+import { IsString, IsNotEmpty,IsOptional, MaxLength, MinLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class LoginDto {
+
+  @IsOptional()
+  _username?: string;
+
   @ApiProperty({
     description: 'Nombre de usuario ERP (insensible a mayúsculas)',
     example: 'carlos.lopez',

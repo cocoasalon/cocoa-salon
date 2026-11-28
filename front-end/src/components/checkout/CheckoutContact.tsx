@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   readAccessToken,
   readSessionUser,
@@ -14,25 +14,27 @@ export interface ContactData {
   phone: string;
 }
 
-type ContactErrors = Partial<Record<keyof ContactData, string>>;
+export type ContactErrors = Partial<Record<keyof ContactData, string>>;
 
 interface CheckoutContactProps {
   onDataChange?: (data: ContactData) => void;
+  initialData?: ContactData;
 }
 
-function validate(data: ContactData): ContactErrors {
+export function validateContact(data: ContactData): ContactErrors {
   const errors: ContactErrors = {};
 
   if (!data.fullName.trim()) {
     errors.fullName = "Ingresa tu nombre completo";
   }
 
-  if (
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-      data.email.trim(),
-    )
+  if (!data.email.trim()) {
+    errors.email = "Ingresa tu correo electrónico.";
+  } else if (
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email.trim())
   ) {
-    errors.email = "Ingresa un correo electrónico válido";
+    errors.email =
+      "Revisa tu correo. EscrÃ­belo como nombre@dominio.com.";
   }
 
   if (!isValidDui(data.dui)) {
@@ -42,23 +44,17 @@ function validate(data: ContactData): ContactErrors {
         : "Ingresa los 9 dígitos de tu DUI";
   }
 
-  /*
-   * El teléfono solamente muestra error cuando
-   * el usuario ya comenzó a escribir.
-   */
-  if (
-    data.phone.length > 0 &&
-    !/^\d{8}$/.test(data.phone)
-  ) {
+  if (!data.phone.trim()) {
+    errors.phone = "Número de teléfono para continuar.";
+  } else if (!/^\d{8}$/.test(data.phone.trim())) {
     errors.phone =
-      "Ingresa un número de teléfono válido de 8 dígitos";
+      "Revisa tu número de teléfono. Si es de El Salvador, escrÃ­belo con 8 dÃ­gitos, por ejemplo, 71234567.";
   }
 
   return errors;
 }
-
-export default function CheckoutContact({ onDataChange }: CheckoutContactProps) {
-  const [data, setData] = useState<ContactData>({
+export default function CheckoutContact({ onDataChange, initialData }: CheckoutContactProps) {
+  const [data, setData] = useState<ContactData>(initialData ?? {
     fullName: "",
     email: "",
     dui: "",
@@ -71,13 +67,22 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
 
   const [loadingUser, setLoadingUser] = useState(true);
 
-  const errors = validate(data);
+  const errors = validateContact(data);
 
   useEffect(() => {
     onDataChange?.(data);
   }, [data, onDataChange]);
 
+  const initialDataRef = useRef(initialData);
+
   useEffect(() => {
+    const savedContact = initialDataRef.current;
+
+    if (savedContact && Object.values(savedContact).some((value) => value.trim())) {
+      setLoadingUser(false);
+      return;
+    }
+
     if (!readAccessToken()) {
       setLoadingUser(false);
       return;
@@ -118,7 +123,7 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
   ) => {
     /*
      * El teléfono solamente permite números
-     * y máximo 8 dígitos.
+     * y máximo 8 dÃƒÂ­gitos.
      */
     if (field === "phone") {
       value = value
@@ -141,12 +146,6 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
      * Al escribir teléfono hacemos que el error
      * aparezca inmediatamente.
      */
-    if (field === "phone") {
-      setTouched((prev) => ({
-        ...prev,
-        phone: true,
-      }));
-    }
   };
 
   const markTouched = (
@@ -160,7 +159,7 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
 
   if (loadingUser) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
         <div className="h-[50px] animate-pulse rounded-md bg-gray-100" />
         <div className="h-[50px] animate-pulse rounded-md bg-gray-100" />
         <div className="h-[50px] animate-pulse rounded-md bg-gray-100" />
@@ -170,9 +169,10 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <TextField
-        label="Nombre Completo"
+        id="fullName"
+        label="Nombre completo"
         value={data.fullName}
         error={
           isFieldInvalid("fullName")
@@ -188,6 +188,7 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
       />
 
       <TextField
+        id="email"
         label="Correo electrónico"
         type="email"
         value={data.email}
@@ -205,7 +206,8 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
       />
 
       <TextField
-        label="Ingresa un número de identificación"
+        id="dui"
+        label="Número de identificación"
         inputMode="numeric"
         maxLength={9}
         value={data.dui}
@@ -223,7 +225,8 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
       />
 
       <TextField
-        label="Ingresa tu número de teléfono"
+        id="phone"
+        label="Número de teléfono"
         required
         value={data.phone}
         error={
@@ -243,6 +246,7 @@ export default function CheckoutContact({ onDataChange }: CheckoutContactProps) 
 }
 
 function TextField({
+  id,
   label,
   value,
   error,
@@ -254,6 +258,7 @@ function TextField({
   onBlur,
 }: {
   label: string;
+  id: string;
   value: string;
   error?: string;
   type?: string;
@@ -266,6 +271,7 @@ function TextField({
   return (
     <div>
       <input
+        id={id}
         type={type}
         inputMode={inputMode}
         maxLength={maxLength}
@@ -277,10 +283,10 @@ function TextField({
         onBlur={onBlur}
         aria-invalid={Boolean(error)}
         aria-required={required}
-        className={`w-full rounded-md border bg-white px-4 py-3 text-sm text-gray-900 placeholder:text-gray-900 focus:outline-none focus:ring-2 ${
+        className={`w-full rounded-md border bg-white px-4 py-3.5 text-sm text-[#29251f] placeholder:text-[#a49a87] transition-colors focus:outline-none focus:ring-2 ${
           error
             ? "border-red-400 focus:ring-red-100"
-            : "border-gray-900 focus:border-brand-primary focus:ring-brand-primary/15"
+            : "border-[#dedbd3] focus:border-[#c5a45d] focus:ring-[#c5a45d]/15"
         }`}
       />
 
@@ -292,3 +298,8 @@ function TextField({
     </div>
   );
 }
+
+
+
+
+
