@@ -33,7 +33,19 @@ ECOMMERCE_RESET_MAIL_MODE=mock
 OTP_HMAC_SECRET=<secreto_aleatorio_intransferible_de_64_caracteres_o_mas>
 ```
 
-Para envío real con Resend, si la cuenta lo permite con remitente y destinatario autorizados:
+Para envío real con **Mailgun** (adaptador nativo `fetch` + `FormData`, sin SDKs ni tracking):
+
+```env
+ECOMMERCE_RESET_MAIL_MODE=mailgun
+OTP_HMAC_SECRET=<secreto_nuevo_y_diferente_a_JWT>
+MAILGUN_API_KEY=<clave_privada_mailgun>
+MAILGUN_DOMAIN=<subdominio_o_dominio_verificado_sin_barras>
+MAILGUN_REGION=US # US (api.mailgun.net) | EU (api.eu.mailgun.net) | AU (api.au.mailgun.net)
+MAIL_FROM=Iris Accesorios <no-reply@tu-dominio.com>
+RESET_MAIL_TIMEOUT_MS=7000
+```
+
+Para envío real con Resend (compatibilidad explícita; nunca fallback automático desde Mailgun):
 
 ```env
 ECOMMERCE_RESET_MAIL_MODE=resend
@@ -43,9 +55,12 @@ MAIL_FROM=Iris Accesorios <onboarding@resend.dev>
 RESET_MAIL_TIMEOUT_MS=7000
 ```
 
-El proveedor puede **restringir destinatarios o requerir verificar DNS**. Una respuesta `accepted` de Resend no garantiza entrega final. No se usan keys ni DNS para `mock`; en ese modo la llamada de red nunca ocurre y el OTP solo es observable en mocks de tests, no en consola ni API. En `disabled`, solicitud de código devuelve respuesta neutra sin crear desafío.
-
-Este adaptador usa la API HTTPS oficial de Resend desde `fetch` nativo de Node 22, sin añadir librería ni alterar `pnpm-lock.yaml`. Errores 4xx definitivos revocan el challenge si corresponde; 429/5xx/timeout son ambiguos y no generan reintentos automáticos que dupliquen emails.
+- **DNS y Sandbox (Mailgun):** Configurar registros `SPF` y `DKIM` en el dominio/subdominio dedicado de envío (sin alterar registros `MX` existentes si el correo entrante vive en otro proveedor). En dominio sandbox de Mailgun solo reciben correos los destinatarios autorizados explícitamente.
+- **Adaptador HTTP nativo:** Usa `fetch` + `FormData` nativos de Node con `o:tracking=no`, `o:tracking-clicks=no`, `o:tracking-opens=no`, `redirect: 'error'` y `AbortController` (`1000`–`15000` ms).
+- **Matriz de monitoreo sin PII:**
+  - `accepted` (`2xx` con `id` string válido): persiste `providerMessageId` (máx. 120 chars) y loguea `customer_reset_provider_accepted`.
+  - `failed` (`400`/`401`/`403`/`404` o configuración inválida): `certainFailure: true`, revoca el desafío y loguea `customer_reset_provider_failed` + `status`.
+  - `unknown` (`408`/`429`/`5xx`, timeout, error de red, `2xx` sin `id` o JSON inválido): mantiene el desafío verificable sin reintento automático ni emisión duplicada de OTP, logueando `customer_reset_provider_unconfirmed`.
 
 ### Migración segura en Neon (rama alpha/staging)
 
@@ -79,7 +94,7 @@ Swagger: `/api/v1/docs` → `Ecommerce Auth`. Usa SOLO un `Customer` **de prueba
 ### Operación
 
 - El frontend debe mantener `resetAuthorization` **solo en memoria**, nunca en URL, localStorage ni telemetría. Borrar tras éxito o expiración y solicitar login de nuevo.
-- Si falla el proveedor, definir `ECOMMERCE_RESET_MAIL_MODE=disabled` en el ambiente, reiniciar despliegue y diagnosticar claves, remitente, cuota o destinatarios autorizados. No afecta login existente.
+- Si falla el proveedor o se requiere rollback inmediato, cambiar `ECOMMERCE_RESET_MAIL_MODE=disabled` (desactivación segura) o `ECOMMERCE_RESET_MAIL_MODE=resend` (si se cuenta con `RESEND_API_KEY` vigente) y reiniciar despliegue. No afecta login existente.
 - Revisar métricas categóricas en logs: `customer_reset_provider_accepted`, `customer_reset_provider_failed`, `customer_reset_provider_unconfirmed`, `customer_reset_otp_verified`, `customer_reset_completed` (no contienen secretos).
 - Para purgar solo filas temporales antiguas, SQL manual opcional `scripts/ecommerce-password-reset-cleanup.sql` después de backup.
 - Si se rota `OTP_HMAC_SECRET`, los OTP que no hayan vencido (máximo 15 min) dejarán de verificarse. No reusar claves JWT como HMAC.

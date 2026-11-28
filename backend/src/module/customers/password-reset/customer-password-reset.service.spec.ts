@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { CustomerPasswordResetService } from './customer-password-reset.service';
 import { Customer } from '../entities/customer.entity';
 import { CustomerPasswordResetChallenge } from '../entities/customer-password-reset-challenge.entity';
@@ -96,5 +96,68 @@ describe('CustomerPasswordResetService domain / BE-AUTH/MAIL 09-16', () => {
     expect(customers.update).toHaveBeenCalledWith(customer.id, { passwordHash: 'hashed-password', credentialVersion: 3 });
     expect(sessions.createQueryBuilder).toHaveBeenCalled();
     expect(challenges.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('retorna respuesta neutra y no envía correo para cuentas inactivas o eliminadas', async () => {
+    customers.findOne.mockResolvedValueOnce({ ...customer, isActive: false });
+    const inactiveRes = await domain.forgotPassword(customer.email, '127.0.0.1');
+    expect(inactiveRes.message).toMatch(/Si el correo/);
+    expect(mail.sendOtp).not.toHaveBeenCalled();
+
+    customers.findOne.mockResolvedValueOnce({ ...customer, deletedAt: new Date() });
+    const deletedRes = await domain.forgotPassword(customer.email, '127.0.0.1');
+    expect(deletedRes.message).toMatch(/Si el correo/);
+    expect(mail.sendOtp).not.toHaveBeenCalled();
+  });
+
+  it('persiste providerMessageId en accepted, revoca en failed y conserva verificable en unknown', async () => {
+    const qbAccepted = queryBuilder();
+    challengeRepo.createQueryBuilder.mockReturnValueOnce(qbAccepted);
+    challenges.findOne.mockResolvedValueOnce(null);
+    mail.sendOtp.mockResolvedValueOnce({ accepted: true, certainFailure: false, providerMessageId: 'mg-123' });
+    await domain.forgotPassword(customer.email, '127.0.0.1');
+    expect(qbAccepted.set).toHaveBeenCalledWith({ deliveryStatus: 'accepted', providerMessageId: 'mg-123' });
+
+    const qbFailed = queryBuilder();
+    challengeRepo.createQueryBuilder.mockReturnValueOnce(qbFailed);
+    challenges.findOne.mockResolvedValueOnce(null);
+    mail.sendOtp.mockResolvedValueOnce({ accepted: false, certainFailure: true });
+    await domain.forgotPassword(customer.email, '127.0.0.1');
+    expect(qbFailed.set).toHaveBeenCalledWith(expect.objectContaining({ deliveryStatus: 'failed', revokedAt: expect.any(Date) }));
+
+    const qbUnknown = queryBuilder();
+    challengeRepo.createQueryBuilder.mockReturnValueOnce(qbUnknown);
+    challenges.findOne.mockResolvedValueOnce(null);
+    mail.sendOtp.mockResolvedValueOnce({ accepted: false, certainFailure: false });
+    await domain.forgotPassword(customer.email, '127.0.0.1');
+    expect(qbUnknown.set).toHaveBeenCalledWith({ deliveryStatus: 'unknown' });
+    expect(qbUnknown.set).not.toHaveBeenCalledWith(expect.objectContaining({ revokedAt: expect.anything() }));
+  });
+
+  it('rechaza OTP expirado o utilizado y grant expirado o reutilizado', async () => {
+    challenges.findOne.mockResolvedValueOnce({
+      id: 'p1', customerId: customer.id, attemptCount: 0, maxAttempts: 5,
+      expiresAt: new Date(Date.now() - 1000), otpMac: 'a'.repeat(64), revokedAt: null,
+    });
+    await expect(domain.verifyResetCode(customer.email, '000001', 'ip')).rejects.toBeInstanceOf(UnauthorizedException);
+
+    challenges.findOne.mockResolvedValueOnce(null);
+    await expect(domain.verifyResetCode(customer.email, '000001', 'ip')).rejects.toBeInstanceOf(UnauthorizedException);
+
+    challengeRepo.findOne.mockResolvedValueOnce({ id: 'p1', customerId: customer.id });
+    challenges.findOne.mockResolvedValueOnce({
+      id: 'p1', customerId: customer.id, resetGrantHash: 'b'.repeat(64),
+      verifiedAt: new Date(), revokedAt: null, consumedAt: null, grantUsedAt: null,
+      grantExpiresAt: new Date(Date.now() - 1000),
+    });
+    await expect(domain.resetPassword('x'.repeat(43), 'Example123!', 'Example123!', 'ip')).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rechaza confirmación distinta sin abrir transacción y respeta cuotas de limiter', async () => {
+    await expect(domain.resetPassword('x'.repeat(43), 'Example123!', 'Different123!', 'ip')).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx).not.toHaveBeenCalled();
+
+    limiter.check.mockRejectedValueOnce(new Error('RATE_LIMIT'));
+    await expect(domain.forgotPassword(customer.email, '127.0.0.1')).rejects.toThrow('RATE_LIMIT');
   });
 });
