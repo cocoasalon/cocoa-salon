@@ -8,26 +8,29 @@ describe('ContentHeroBanner Database Constraints Integration Tests (*.integratio
   let bannerRepo: Repository<ContentHeroBanner>;
   let mediaRepo: Repository<ContentMediaAsset>;
   let defaultMediaAsset: ContentMediaAsset;
+  const createdAssetIds: string[] = [];
 
   beforeAll(async () => {
+    dataSource = new DataSource({
+      ...dataSourceOptions,
+      entities: [ContentMediaAsset, ContentHeroBanner],
+    });
+
     try {
-      dataSource = new DataSource({
-        ...dataSourceOptions,
-        entities: [ContentMediaAsset, ContentHeroBanner],
-      });
-
       await dataSource.initialize();
-      bannerRepo = dataSource.getRepository(ContentHeroBanner);
-      mediaRepo = dataSource.getRepository(ContentMediaAsset);
-
-      await cleanTables();
-
-      defaultMediaAsset = await createMediaAsset('default-banner-img');
     } catch {
       console.warn(
         '⚠️ Base de datos PostgreSQL no accesible con las credenciales actuales. Omitiendo prueba de integración.',
       );
+      return;
     }
+
+    bannerRepo = dataSource.getRepository(ContentHeroBanner);
+    mediaRepo = dataSource.getRepository(ContentMediaAsset);
+
+    await cleanTables();
+
+    defaultMediaAsset = await createMediaAsset('default-banner-img');
   });
 
   afterAll(async () => {
@@ -44,7 +47,13 @@ describe('ContentHeroBanner Database Constraints Integration Tests (*.integratio
 
   async function cleanTables(): Promise<void> {
     await dataSource.query('DELETE FROM "content_hero_banner"');
-    await dataSource.query('DELETE FROM "content_media_asset"');
+    if (createdAssetIds.length > 0) {
+      await dataSource.query(
+        'DELETE FROM "content_media_asset" WHERE "id" = ANY($1)',
+        [createdAssetIds],
+      );
+      createdAssetIds.length = 0;
+    }
   }
 
   async function createMediaAsset(suffix: string): Promise<ContentMediaAsset> {
@@ -58,7 +67,9 @@ describe('ContentHeroBanner Database Constraints Integration Tests (*.integratio
       heightPx: 1080,
       publicUrl: `https://cdn.example.com/assets/${suffix}.png`,
     });
-    return mediaRepo.save(asset);
+    const saved = await mediaRepo.save(asset);
+    createdAssetIds.push(saved.id);
+    return saved;
   }
 
   describe('Caso 1: Validación de CHECK Constraint (position BETWEEN 1 AND 3)', () => {

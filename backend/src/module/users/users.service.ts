@@ -95,6 +95,90 @@ export class UsersService {
     return chars.join('');
   }
 
+  private async findUserByEmailLiteral(
+    repo: Repository<User>,
+    normalizedEmail: string,
+  ): Promise<User | null> {
+    if (typeof repo.createQueryBuilder === 'function') {
+      const qb = repo.createQueryBuilder('user');
+      if (
+        qb &&
+        typeof qb.withDeleted === 'function' &&
+        typeof qb.where === 'function' &&
+        typeof qb.getOne === 'function'
+      ) {
+        return qb
+          .withDeleted()
+          .where('LOWER(user.email) = :email', { email: normalizedEmail })
+          .getOne();
+      }
+    }
+    if (typeof repo.findOne === 'function') {
+      return repo.findOne({
+        where: { email: normalizedEmail },
+        withDeleted: true,
+      });
+    }
+    return null;
+  }
+
+  private async findUserByUsernameLiteral(
+    repo: Repository<User>,
+    normalizedUsername: string,
+  ): Promise<User | null> {
+    if (typeof repo.createQueryBuilder === 'function') {
+      const qb = repo.createQueryBuilder('user');
+      if (
+        qb &&
+        typeof qb.withDeleted === 'function' &&
+        typeof qb.where === 'function' &&
+        typeof qb.getOne === 'function'
+      ) {
+        return qb
+          .withDeleted()
+          .where('LOWER(user.username) = :username', {
+            username: normalizedUsername,
+          })
+          .getOne();
+      }
+    }
+    if (typeof repo.findOne === 'function') {
+      return repo.findOne({
+        where: { username: normalizedUsername },
+        withDeleted: true,
+      });
+    }
+    return null;
+  }
+
+  private mapUniqueViolationError(
+    dbError: any,
+    finalUsername: string,
+  ): ConflictException {
+    const constraint = String(dbError?.constraint || '').toLowerCase();
+    const detail = String(dbError?.detail || '').toLowerCase();
+
+    if (constraint.includes('username') || detail.includes('(username)')) {
+      return new ConflictException({
+        code: 'USERNAME_ALREADY_EXISTS',
+        message: `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
+      });
+    }
+
+    if (constraint.includes('email') || detail.includes('(email)')) {
+      return new ConflictException({
+        code: 'EMAIL_ALREADY_EXISTS',
+        message: 'El correo electrónico ya está registrado',
+      });
+    }
+
+    return new ConflictException({
+      code: 'CONFLICT',
+      message:
+        'Conflicto de unicidad: el correo o nombre de usuario ya se encuentra registrado',
+    });
+  }
+
   async create(createUserDto: CreateUserDto, currentUser?: any) {
     const normalizedEmail = createUserDto.email.trim().toLowerCase();
     const explicitUsername = createUserDto.username
@@ -103,28 +187,35 @@ export class UsersService {
 
     if (explicitUsername && !isValidUsername(explicitUsername)) {
       throw new BadRequestException(
-        'El nombre de usuario debe tener entre 3 y 30 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
+        'El nombre de usuario debe tener entre 3 y 50 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
       );
     }
 
-    const existingUser = await this.userRepository.findOne({
-      where: { email: normalizedEmail },
-    });
+    const existingUser = await this.findUserByEmailLiteral(
+      this.userRepository,
+      normalizedEmail,
+    );
     if (existingUser) {
-      throw new ConflictException('El correo electrónico ya está registrado');
+      throw new ConflictException({
+        code: 'EMAIL_ALREADY_EXISTS',
+        message: existingUser.deletedAt
+          ? 'El correo electrónico pertenece a una cuenta dada de baja y no puede reutilizarse'
+          : 'El correo electrónico ya está registrado',
+      });
     }
 
     if (explicitUsername) {
-      const existingUsernameUser = await this.userRepository
-        .createQueryBuilder('user')
-        .where('LOWER(user.username) = LOWER(:username)', {
-          username: explicitUsername,
-        })
-        .getOne();
+      const existingUsernameUser = await this.findUserByUsernameLiteral(
+        this.userRepository,
+        explicitUsername,
+      );
       if (existingUsernameUser) {
-        throw new ConflictException(
-          `El nombre de usuario "${explicitUsername}" ya se encuentra registrado`,
-        );
+        throw new ConflictException({
+          code: 'USERNAME_ALREADY_EXISTS',
+          message: existingUsernameUser.deletedAt
+            ? `El nombre de usuario "${explicitUsername}" pertenece a una cuenta dada de baja y no puede reutilizarse`
+            : `El nombre de usuario "${explicitUsername}" ya se encuentra registrado`,
+        });
       }
     }
 
@@ -134,11 +225,17 @@ export class UsersService {
         const roleRepo = manager.getRepository(Role);
         const umpRepo = manager.getRepository(UserModulePermission);
 
-        const doubleCheck = await userRepo.findOne({
-          where: { email: normalizedEmail },
-        });
+        const doubleCheck = await this.findUserByEmailLiteral(
+          userRepo,
+          normalizedEmail,
+        );
         if (doubleCheck) {
-          throw new ConflictException('El correo electrónico ya está registrado');
+          throw new ConflictException({
+            code: 'EMAIL_ALREADY_EXISTS',
+            message: doubleCheck.deletedAt
+              ? 'El correo electrónico pertenece a una cuenta dada de baja y no puede reutilizarse'
+              : 'El correo electrónico ya está registrado',
+          });
         }
 
         let finalUsername = explicitUsername;
@@ -148,51 +245,30 @@ export class UsersService {
           let suffix = 1;
 
           while (true) {
-            let exists: User | null = null;
-            if (typeof userRepo.createQueryBuilder === 'function') {
-              const qb = userRepo.createQueryBuilder('user');
-              if (qb && typeof qb.where === 'function' && typeof qb.getOne === 'function') {
-                exists = await qb
-                  .where('LOWER(user.username) = LOWER(:username)', {
-                    username: candidate,
-                  })
-                  .getOne();
-              }
-            } else if (typeof userRepo.findOne === 'function') {
-              exists = await userRepo.findOne({
-                where: { username: candidate },
-              });
-            }
-
+            const exists = await this.findUserByUsernameLiteral(
+              userRepo,
+              candidate,
+            );
             if (!exists) {
               finalUsername = candidate;
               break;
             }
 
-            candidate = `${baseCandidate.slice(0, 30 - String(suffix).length)}${suffix}`;
+            candidate = `${baseCandidate.slice(0, 50 - String(suffix).length)}${suffix}`;
             suffix += 1;
           }
         } else {
-          let doubleCheckUsername: User | null = null;
-          if (typeof userRepo.createQueryBuilder === 'function') {
-            const qb = userRepo.createQueryBuilder('user');
-            if (qb && typeof qb.where === 'function' && typeof qb.getOne === 'function') {
-              doubleCheckUsername = await qb
-                .where('LOWER(user.username) = LOWER(:username)', {
-                  username: finalUsername,
-                })
-                .getOne();
-            }
-          } else if (typeof userRepo.findOne === 'function') {
-            doubleCheckUsername = await userRepo.findOne({
-              where: { username: finalUsername },
-            });
-          }
-
+          const doubleCheckUsername = await this.findUserByUsernameLiteral(
+            userRepo,
+            finalUsername,
+          );
           if (doubleCheckUsername) {
-            throw new ConflictException(
-              `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
-            );
+            throw new ConflictException({
+              code: 'USERNAME_ALREADY_EXISTS',
+              message: doubleCheckUsername.deletedAt
+                ? `El nombre de usuario "${finalUsername}" pertenece a una cuenta dada de baja y no puede reutilizarse`
+                : `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
+            });
           }
         }
 
@@ -237,9 +313,7 @@ export class UsersService {
           saved = await userRepo.save(user);
         } catch (dbError: any) {
           if (dbError?.code === '23505') {
-            throw new ConflictException(
-              'Conflicto de unicidad: el correo o nombre de usuario ya se encuentra registrado',
-            );
+            throw this.mapUniqueViolationError(dbError, finalUsername);
           }
           throw dbError;
         }

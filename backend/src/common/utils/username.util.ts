@@ -2,7 +2,7 @@
  * Utilidades para la validación y normalización canónica de nombre de usuario (ERP).
  */
 
-export const USERNAME_REGEX = /^[a-z0-9._-]{3,30}$/;
+export const USERNAME_REGEX = /^[a-z0-9._-]{3,50}$/;
 
 /**
  * Normaliza un nombre de usuario aplicando trim() y toLowerCase().
@@ -40,7 +40,7 @@ export function deriveUsernameBase(source: string): string {
     .replace(/[^a-z0-9._-]/g, '');
 
   if (cleaned.length < 3) {
-    return (cleaned + 'user').slice(0, 30);
+    return (cleaned + 'user').slice(0, 50);
   }
-  return cleaned.slice(0, 30);
+  return cleaned.slice(0, 50);
 }

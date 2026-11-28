@@ -9,8 +9,12 @@ import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { MailService } from '../mail/services/mail.service';
+import { ValidationPipe } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import * as bcrypt from 'bcrypt';
 import { PASSWORD_COMPLEXITY_REGEX } from '../auth/dto/change-password.dto';
+import { CreateUserDto } from './dto/create-user.dto';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -21,6 +25,7 @@ describe('UsersService', () => {
 
   const mockQueryBuilder = {
     innerJoin: jest.fn().mockReturnThis(),
+    withDeleted: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     getCount: jest.fn(),
     getOne: jest.fn(),
@@ -207,8 +212,9 @@ describe('UsersService', () => {
     });
 
     it('debe lanzar ConflictException si el correo electrónico ya existe', async () => {
-      mockUserRepository.findOne.mockResolvedValue({
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValueOnce({
         id: 'existing-id',
+        email: 'john@example.com',
       });
 
       await expect(
@@ -236,11 +242,15 @@ describe('UsersService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('debe manejar violación de constraint 23505 en PostgreSQL ante inserciones concurrentes', async () => {
+    it('debe manejar violación de constraint 23505 en PostgreSQL mapeando USERNAME_ALREADY_EXISTS y EMAIL_ALREADY_EXISTS', async () => {
       mockUserRepository.findOne.mockResolvedValue(null);
       mockQueryBuilder.getOne = jest.fn().mockResolvedValue(null);
       mockRoleRepository.findBy.mockResolvedValue([{ id: 'role-uuid', name: 'CLIENTE' }]);
-      mockUserRepository.save.mockRejectedValueOnce({ code: '23505', message: 'duplicate key value violates unique constraint' });
+      mockUserRepository.save.mockRejectedValueOnce({
+        code: '23505',
+        constraint: 'UQ_users_username_lower',
+        message: 'duplicate key value violates unique constraint',
+      });
 
       await expect(
         service.create({
@@ -250,11 +260,61 @@ describe('UsersService', () => {
           username: 'fernando',
           roleIds: ['role-uuid'],
         }),
-      ).rejects.toThrow(ConflictException);
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'USERNAME_ALREADY_EXISTS',
+        }),
+      });
+
+      mockUserRepository.save.mockRejectedValueOnce({
+        code: '23505',
+        constraint: 'UQ_97672ac88f789774dd47f7c8be3',
+        detail: 'Key (email)=(fernando@example.com) already exists.',
+        message: 'duplicate key value violates unique constraint',
+      });
+
+      await expect(
+        service.create({
+          firstName: 'Fernando',
+          lastName: 'Pérez',
+          email: 'fernando@example.com',
+          username: 'fernando2',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'EMAIL_ALREADY_EXISTS',
+        }),
+      });
+    });
+
+    it('debe verificar unicidad incluyendo registros soft-deleted (withDeleted + LOWER) sin reactivarlos', async () => {
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValueOnce({
+        id: 'soft-deleted-id',
+        email: 'deleted@example.com',
+        deletedAt: new Date(),
+      });
+
+      await expect(
+        service.create({
+          firstName: 'Deleted',
+          lastName: 'User',
+          email: 'deleted@example.com',
+          username: 'deleted_user',
+          roleIds: ['role-uuid'],
+        }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'EMAIL_ALREADY_EXISTS',
+        }),
+      });
+
+      expect(mockQueryBuilder.withDeleted).toHaveBeenCalled();
     });
 
     it('debe lanzar NotFoundException si algún rol especificado no existe', async () => {
       mockUserRepository.findOne.mockResolvedValue(null);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue(null);
       mockRoleRepository.findBy.mockResolvedValue([]); // No se encuentra el rol
 
       await expect(
@@ -265,6 +325,77 @@ describe('UsersService', () => {
           roleIds: ['role-uuid'],
         }),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('CreateUserDto endurecido', () => {
+    it('transforma phone "" y "   " a null antes de validar y permite phone omitido', async () => {
+      const dtoEmpty = plainToInstance(CreateUserDto, {
+        firstName: '  Ana  ',
+        lastName: '  López  ',
+        email: '  ANA@EXAMPLE.COM  ',
+        username: '  Ana_Lopez.1  ',
+        phone: '   ',
+        roleIds: ['a2b16384-c113-49cd-b5d6-8c4d5865dec1'],
+      });
+      const errors = await validate(dtoEmpty);
+      expect(errors).toHaveLength(0);
+      expect(dtoEmpty.phone).toBeNull();
+      expect(dtoEmpty.firstName).toBe('Ana');
+      expect(dtoEmpty.lastName).toBe('López');
+      expect(dtoEmpty.email).toBe('ana@example.com');
+      expect(dtoEmpty.username).toBe('ana_lopez.1');
+    });
+
+    it('rechaza roleIds vacío, duplicado, username vacío tras trim, etiqueta UI en modulePermissions y campos desconocidos', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      await expect(
+        pipe.transform(
+          {
+            firstName: 'Ana',
+            lastName: 'López',
+            email: 'ana@example.com',
+            username: '   ',
+            roleIds: [],
+          },
+          { type: 'body', metatype: CreateUserDto },
+        ),
+      ).rejects.toThrow();
+
+      const dupRoleDto = plainToInstance(CreateUserDto, {
+        firstName: 'Ana',
+        lastName: 'López',
+        email: 'ana@example.com',
+        username: 'ana_lopez',
+        roleIds: [
+          'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
+          'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
+        ],
+        modulePermissions: ['Dashboard'],
+      });
+      const dupErrors = await validate(dupRoleDto);
+      const props = dupErrors.map((e) => e.property);
+      expect(props).toContain('roleIds');
+      expect(props).toContain('modulePermissions');
+
+      await expect(
+        pipe.transform(
+          {
+            firstName: 'Ana',
+            lastName: 'López',
+            email: 'ana@example.com',
+            username: 'ana_lopez',
+            roleIds: ['a2b16384-c113-49cd-b5d6-8c4d5865dec1'],
+            unknownExtraField: 'evil',
+          },
+          { type: 'body', metatype: CreateUserDto },
+        ),
+      ).rejects.toThrow();
     });
   });
 
