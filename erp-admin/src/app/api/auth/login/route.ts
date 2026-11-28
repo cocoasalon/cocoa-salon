@@ -68,21 +68,24 @@ function normalizeLoginRequest(body: unknown): LoginRequest | null {
     return null;
   }
 
+  const identifier =
+    typeof body.email === "string"
+      ? body.email.trim()
+      : typeof body.username === "string"
+        ? body.username.trim()
+        : "";
+
   if (
-    typeof body.email !== "string" ||
-    typeof body.password !== "string"
+    identifier.length === 0 ||
+    typeof body.password !== "string" ||
+    body.password.trim().length === 0
   ) {
     return null;
   }
 
-  const email = body.email.trim();
-
-  if (email.length === 0 || body.password.trim().length === 0) {
-    return null;
-  }
-
   return {
-    email,
+    email: identifier,
+    username: identifier,
     password: body.password,
   };
 }
@@ -336,7 +339,11 @@ export async function POST(request: NextRequest) {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(loginRequest),
+        body: JSON.stringify({
+          username: loginRequest.username ?? loginRequest.email,
+          email: loginRequest.email,
+          password: loginRequest.password,
+        }),
         cache: "no-store",
         signal: controller.signal,
       },

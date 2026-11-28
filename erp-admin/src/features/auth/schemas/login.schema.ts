@@ -4,8 +4,11 @@ export const loginSchema = z.object({
   usuario: z
     .string()
     .trim()
-    .min(1, "El correo electrónico es obligatorio.")
-    .email("El correo electrónico no es válido."),
+    .min(1, "El usuario o correo electrónico es obligatorio.")
+    .refine(
+      (val) => (val.includes("@") ? z.string().email().safeParse(val).success : val.length >= 3),
+      { message: "Ingresa un usuario válido o un correo electrónico válido." },
+    ),
 
   password: z
     .string()

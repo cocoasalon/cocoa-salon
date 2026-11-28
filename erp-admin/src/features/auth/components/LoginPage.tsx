@@ -239,6 +239,7 @@ export default function LoginPage() {
 
     const session = await login({
       email: values.usuario.trim(),
+      username: values.usuario.trim(),
       password: values.password,
     });
 
