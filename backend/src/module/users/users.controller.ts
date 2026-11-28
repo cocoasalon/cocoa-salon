@@ -13,6 +13,7 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  Header,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -26,7 +27,10 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { AssignRolesDto } from './dto/assign-roles.dto';
 import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 import { plainToInstance } from 'class-transformer';
-import { UserResponseDto } from './dto/user-response.dto';
+import {
+  CreateUserResponseDto,
+  UserResponseDto,
+} from './dto/user-response.dto';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -54,75 +58,18 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'SUPERADMIN')
   @ApiOperation({
-    summary: 'Crear un nuevo usuario e invitar por correo',
+    summary: 'Crear un nuevo colaborador con contraseña temporal de un solo uso',
     description:
-      'Crea un nuevo usuario administrativo en el sistema con un conjunto de roles y permisos de módulo, generando una invitación de un solo uso por correo electrónico mediante MailService sin exponer contraseñas.',
+      'Crea un nuevo colaborador en el sistema con roles y permisos de módulo, generando criptográficamente una contraseña temporal de 16 caracteres que se retorna una única vez en la respuesta sin enviarla por correo ni almacenarla en texto plano.',
   })
   @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @ApiCreatedResponse({
     description:
-      'El usuario ha sido creado exitosamente y se ha enviado la invitación por correo electrónico.',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'success' },
-        message: {
-          type: 'string',
-          example:
-            'Usuario creado exitosamente. Se ha enviado una invitación por correo electrónico para configurar su acceso.',
-        },
-        data: {
-          type: 'object',
-          properties: {
-            id: {
-              type: 'string',
-              example: 'f8d3848b-d113-49cd-a5d6-8c4d5865dec9',
-            },
-            firstName: { type: 'string', example: 'Juan' },
-            lastName: { type: 'string', example: 'Pérez' },
-            email: { type: 'string', example: 'juan.perez@ecommerce.local' },
-            isActive: { type: 'boolean', example: true },
-            mustChangePassword: { type: 'boolean', example: true },
-            failedLoginAttempts: { type: 'integer', example: 0 },
-            lockedUntil: {
-              type: 'string',
-              format: 'date-time',
-              example: null,
-              nullable: true,
-            },
-            createdAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            updatedAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            roles: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  id: {
-                    type: 'string',
-                    example: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
-                  },
-                  name: { type: 'string', example: 'CLIENTE' },
-                  description: {
-                    type: 'string',
-                    example: 'Cliente de la tienda',
-                  },
-                },
-              },
-            },
-          },
-        },
-        invitationSent: { type: 'boolean', example: true },
-        deliveryStatus: { type: 'string', example: 'SENT' },
-      },
-    },
+      'El usuario ha sido creado exitosamente. Entrega temporaryPassword una única vez.',
+    type: CreateUserResponseDto,
   })
   @ApiUnauthorizedResponse({
     description: 'No autorizado: Token de acceso no válido o no enviado.',
@@ -136,7 +83,7 @@ export class UsersController {
   })
   @ApiForbiddenResponse({
     description:
-      'Acceso denegado: El usuario no cuenta con el permiso users:create requerido.',
+      'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN y privilegios suficientes.',
     schema: {
       type: 'object',
       properties: {
@@ -148,7 +95,7 @@ export class UsersController {
   })
   @ApiConflictResponse({
     description:
-      'Conflicto: El correo electrónico especificado ya se encuentra registrado.',
+      'Conflicto: El correo electrónico o nombre de usuario especificado ya se encuentra registrado.',
     schema: {
       type: 'object',
       properties: {
@@ -156,7 +103,7 @@ export class UsersController {
         message: {
           type: 'string',
           example:
-            'El correo electrónico "juan.perez@ecommerce.local" ya se encuentra registrado',
+            'El correo electrónico "colaborador.ejemplo@salon.local" ya se encuentra registrado',
         },
         error: { type: 'string', example: 'Conflict' },
       },
@@ -179,7 +126,8 @@ export class UsersController {
     },
   })
   @ApiBadRequestResponse({
-    description: 'Solicitud incorrecta: Datos malformados o parámetros de entrada no válidos.',
+    description:
+      'Solicitud incorrecta: Datos malformados, username inválido o código de módulo no reconocido.',
     schema: {
       type: 'object',
       properties: {
@@ -190,21 +138,24 @@ export class UsersController {
   })
   @ApiBody({
     type: CreateUserDto,
-    description: 'Datos del nuevo usuario a crear',
+    description: 'Datos del nuevo colaborador a crear',
   })
-  async create(@Request() req: any, @Body() createUserDto: CreateUserDto) {
-    const { user, invitationSent, deliveryStatus } =
-      await this.usersService.create(createUserDto, req.user);
+  async create(
+    @Request() req: any,
+    @Body() createUserDto: CreateUserDto,
+  ): Promise<CreateUserResponseDto> {
+    const { user, temporaryPassword } = await this.usersService.create(
+      createUserDto,
+      req.user,
+    );
     const serializedUser = plainToInstance(UserResponseDto, user, {
       excludeExtraneousValues: true,
     });
     return {
       status: 'success',
-      message:
-        'Usuario creado exitosamente. Se ha enviado una invitación por correo electrónico para configurar su acceso.',
+      message: 'Usuario creado exitosamente.',
       data: serializedUser,
-      invitationSent,
-      deliveryStatus,
+      temporaryPassword,
     };
   }
 

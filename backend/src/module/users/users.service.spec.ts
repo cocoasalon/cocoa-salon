@@ -137,7 +137,19 @@ describe('UsersService', () => {
   });
 
   describe('create', () => {
-    it('debe crear un usuario exitosamente y despachar invitación por correo sin exponer contraseñas en claro (DoD)', async () => {
+    it('debe generar una contraseña temporal de 16 caracteres con crypto.randomInt cumpliendo PASSWORD_COMPLEXITY_REGEX', () => {
+      const randomIntSpy = jest.spyOn(require('crypto'), 'randomInt');
+
+      const generated = service.generateSecureTemporaryPassword(16);
+
+      expect(randomIntSpy).toHaveBeenCalled();
+      expect(generated).toHaveLength(16);
+      expect(PASSWORD_COMPLEXITY_REGEX.test(generated)).toBe(true);
+
+      randomIntSpy.mockRestore();
+    });
+
+    it('debe crear un usuario exitosamente devolviendo { user, temporaryPassword } post-commit sin invocar MailService ni exponer secretos en logs (DoD)', async () => {
       const createUserDto = {
         firstName: 'John',
         lastName: 'Doe',
@@ -154,72 +166,44 @@ describe('UsersService', () => {
       );
       mockUserRepository.query.mockResolvedValue([]);
 
+      const loggerSpy = jest.spyOn((service as any).logger, 'log');
+
       const result = await service.create(createUserDto);
 
       expect(result.user.email).toBe(createUserDto.email);
       expect(result.user.firstName).toBe(createUserDto.firstName);
       expect(result.user.lastName).toBe(createUserDto.lastName);
       expect(result.user.mustChangePassword).toBe(true);
-      expect(result.invitationSent).toBe(true);
-      expect(result.deliveryStatus).toBe('SENT');
-      // DoD: Las respuestas públicas y logs no incluyen una contraseña temporal en texto claro
-      expect((result as any).temporaryPassword).toBeUndefined();
-      expect((result as any).passwordHash).toBeUndefined();
+      expect((result as any).invitationSent).toBeUndefined();
+      expect((result as any).deliveryStatus).toBeUndefined();
 
-      // Verificar que solo se almacena el hash bcrypt en users.password_hash y cumple complejidad
+      expect(typeof result.temporaryPassword).toBe('string');
+      expect(result.temporaryPassword).toHaveLength(16);
+      expect(PASSWORD_COMPLEXITY_REGEX.test(result.temporaryPassword)).toBe(true);
+
+      // Verificar que solo se almacena el hash bcrypt en users.password_hash y coincide con temporaryPassword
       const savedUserArg = mockUserRepository.save.mock.calls[0][0];
       expect(savedUserArg.passwordHash).toBeDefined();
-      expect(savedUserArg.passwordHash).not.toBe(
-        mockMailService.sendUserInvitationEmail.mock.calls[0][1],
-      );
+      expect(savedUserArg.passwordHash).not.toBe(result.temporaryPassword);
 
-      const deliveredTempPassword =
-        mockMailService.sendUserInvitationEmail.mock.calls[0][1];
-      expect(deliveredTempPassword.length).toBeGreaterThanOrEqual(8);
-      expect(PASSWORD_COMPLEXITY_REGEX.test(deliveredTempPassword)).toBe(true);
       const isPasswordMatching = await bcrypt.compare(
-        deliveredTempPassword,
+        result.temporaryPassword,
         savedUserArg.passwordHash,
       );
       expect(isPasswordMatching).toBe(true);
 
-      // Verificar que se invocó a MailService.sendUserInvitationEmail con la contraseña temporal
-      expect(mockMailService.sendUserInvitationEmail).toHaveBeenCalledWith(
-        'john@example.com',
-        deliveredTempPassword,
-        'John Doe',
-        expect.any(String), // correlationId
-      );
+      // No debe invocar MailService ni generar tokens de invitación en create()
+      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
+      expect(mockPasswordResetTokenRepository.save).not.toHaveBeenCalled();
+
+      // Verificar que Logger / auditoría USER_CREATED no contienen temporaryPassword ni passwordHash
+      const loggedPayload = loggerSpy.mock.calls.map((c) => String(c[0])).join(' ');
+      expect(loggedPayload).toContain('USER_CREATED');
+      expect(loggedPayload).not.toContain(result.temporaryPassword);
+      expect(loggedPayload).not.toContain(savedUserArg.passwordHash);
 
       expect(mockUserRepository.save).toHaveBeenCalled();
       expect(mockUserRepository.query).not.toHaveBeenCalled();
-    });
-
-    it('debe manejar fallos del proveedor de correo sin abortar la creación del usuario ni filtrar secretos (07.14)', async () => {
-      const createUserDto = {
-        firstName: 'Maria',
-        lastName: 'Gomez',
-        email: 'maria@example.com',
-        roleIds: ['role-uuid'],
-      };
-
-      mockUserRepository.findOne.mockResolvedValue(null);
-      mockRoleRepository.findBy.mockResolvedValue([
-        { id: 'role-uuid', name: 'CLIENTE' },
-      ]);
-      mockUserRepository.save.mockImplementation((user) =>
-        Promise.resolve({ id: 'maria-uuid', ...user }),
-      );
-      mockMailService.sendUserInvitationEmail.mockRejectedValueOnce(
-        new Error('Resend network timeout'),
-      );
-
-      const result = await service.create(createUserDto);
-
-      expect(result.user.email).toBe('maria@example.com');
-      expect(result.invitationSent).toBe(false);
-      expect(result.deliveryStatus).toBe('FAILED');
-      expect((result as any).temporaryPassword).toBeUndefined();
     });
 
     it('debe lanzar ConflictException si el correo electrónico ya existe', async () => {

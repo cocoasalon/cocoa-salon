@@ -22,7 +22,6 @@ import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permi
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { MailService } from '../mail/services/mail.service';
 import { ModuleCode } from './enums/module-code.enum';
-import { generateTemporaryPassword } from '../../common/utils/security.util';
 import {
   normalizeUsername,
   isValidUsername,
@@ -67,6 +66,35 @@ export class UsersService {
     });
   }
 
+  generateSecureTemporaryPassword(length: number = 16): string {
+    const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lowercase = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const specialChars = '!@#$%^&*()_+-=[]{}|;:,.<>?';
+    const allChars = uppercase + lowercase + digits + specialChars;
+
+    const pick = (charSet: string): string =>
+      charSet[crypto.randomInt(0, charSet.length)];
+
+    const chars: string[] = [
+      pick(uppercase),
+      pick(lowercase),
+      pick(digits),
+      pick(specialChars),
+    ];
+
+    for (let i = chars.length; i < length; i++) {
+      chars.push(pick(allChars));
+    }
+
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+  }
+
   async create(createUserDto: CreateUserDto, currentUser?: any) {
     const normalizedEmail = createUserDto.email.trim().toLowerCase();
     const explicitUsername = createUserDto.username
@@ -100,12 +128,11 @@ export class UsersService {
       }
     }
 
-    const { savedUser, tempPassword } = await this.dataSource.transaction(
+    const { savedUser, temporaryPassword } = await this.dataSource.transaction(
       async (manager) => {
         const userRepo = manager.getRepository(User);
         const roleRepo = manager.getRepository(Role);
         const umpRepo = manager.getRepository(UserModulePermission);
-        const resetTokenRepo = manager.getRepository(PasswordResetToken);
 
         const doubleCheck = await userRepo.findOne({
           where: { email: normalizedEmail },
@@ -187,8 +214,8 @@ export class UsersService {
           );
         }
 
-        const tempPassword = generateTemporaryPassword(12);
-        const passwordHash = await bcrypt.hash(tempPassword, 10);
+        const temporaryPassword = this.generateSecureTemporaryPassword(16);
+        const passwordHash = await bcrypt.hash(temporaryPassword, 10);
 
         const user = userRepo.create({
           firstName: createUserDto.firstName.trim(),
@@ -241,22 +268,6 @@ export class UsersService {
           }
         }
 
-        const raw = crypto.randomBytes(32).toString('hex');
-        const tokenHash = crypto
-          .createHash('sha256')
-          .update(raw)
-          .digest('hex');
-        const ttlHours = 24;
-        const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
-
-        const resetTokenRecord = resetTokenRepo.create({
-          userId: saved.id,
-          tokenHash,
-          used: false,
-          expiresAt,
-        });
-        await resetTokenRepo.save(resetTokenRecord);
-
         (saved as any).modulePermissions = assignedModules;
 
         this.logger.log(
@@ -271,42 +282,13 @@ export class UsersService {
           }),
         );
 
-        return { savedUser: saved, tempPassword };
+        return { savedUser: saved, temporaryPassword };
       },
     );
 
-    let invitationSent = false;
-    let deliveryStatus = 'PENDING';
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${savedUser.firstName || ''} ${savedUser.lastName || ''}`.trim() ||
-        undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendUserInvitationEmail(
-          savedUser.email,
-          tempPassword,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        deliveryStatus = 'SENT';
-        this.logger.log(
-          `[USER ONBOARDING] Invitación enviada exitosamente a ${savedUser.email} (id: ${savedUser.id}). Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        deliveryStatus = 'FAILED';
-        this.logger.error(
-          `[USER ONBOARDING FAILURE] Fallo al entregar correo de invitación a ${savedUser.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
     return {
       user: savedUser,
-      invitationSent,
-      deliveryStatus,
+      temporaryPassword,
     };
   }
 
