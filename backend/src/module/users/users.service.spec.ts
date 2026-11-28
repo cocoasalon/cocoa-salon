@@ -7,6 +7,7 @@ import { User } from './entities/user.entity';
 import { Role } from '../roles/entities/role.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
+import { RefreshToken } from './entities/refresh-token.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { MailService } from '../mail/services/mail.service';
 import { ValidationPipe } from '@nestjs/common';
@@ -75,6 +76,10 @@ describe('UsersService', () => {
     }),
   };
 
+  const mockRefreshTokenRepository = {
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
+
   const mockEntityManager = {
     getRepository: jest.fn((entity) => {
       if (entity === User) return mockUserRepository;
@@ -83,6 +88,7 @@ describe('UsersService', () => {
         return mockPasswordResetTokenRepository;
       if (entity === UserModulePermission)
         return mockUserModulePermissionRepository;
+      if (entity === RefreshToken) return mockRefreshTokenRepository;
       return null;
     }),
   };
@@ -122,6 +128,10 @@ describe('UsersService', () => {
         {
           provide: RefreshTokenService,
           useValue: mockRefreshTokenService,
+        },
+        {
+          provide: getRepositoryToken(RefreshToken),
+          useValue: mockRefreshTokenRepository,
         },
         {
           provide: MailService,
@@ -656,87 +666,78 @@ describe('UsersService', () => {
     });
   });
 
-  describe('resendInvitation y generateTemporaryPassword (DoD)', () => {
-    it('debe reenviar invitación invalidando tokens previos y despachando por correo sin exponer contraseñas', async () => {
+  describe('generateTemporaryPassword y resendInvitation (rotación transaccional sin correo)', () => {
+    it('debe rotar passwordHash, incrementar tokenVersion, revocar RefreshToken/PasswordResetToken, conservar bloqueo y retornar temporaryPassword sin llamar a MailService', async () => {
+      const lockDate = new Date(Date.now() + 30 * 60 * 1000);
       const mockUser = {
         id: 'user-uuid-inv',
         email: 'collaborator@company.com',
+        username: 'carlos.ruiz',
         firstName: 'Carlos',
         lastName: 'Ruiz',
-        isBlocked: false,
-        lockedUntil: null,
+        isActive: true,
+        isBlocked: true,
+        lockedUntil: lockDate,
+        failedLoginAttempts: 4,
+        tokenVersion: 2,
+        passwordHash: 'old-hash',
+        mustChangePassword: false,
         roles: [{ id: 'role-1', name: 'VENDEDOR' }],
       } as User;
 
       mockUserRepository.findOne.mockResolvedValue(mockUser);
+      mockUserRepository.save.mockImplementation((u) => Promise.resolve(u));
 
-      const result = await service.resendInvitation('user-uuid-inv');
+      const result = await service.generateTemporaryPassword('user-uuid-inv');
 
-      expect(result.invitationSent).toBe(true);
-      expect((result as any).temporaryPassword).toBeUndefined();
+      expect(typeof result.temporaryPassword).toBe('string');
+      expect(result.temporaryPassword).toHaveLength(16);
+      expect(PASSWORD_COMPLEXITY_REGEX.test(result.temporaryPassword)).toBe(true);
+      expect((result as any).invitationSent).toBeUndefined();
 
-      // Debe invalidar tokens previos
+      expect(await bcrypt.compare(result.temporaryPassword, mockUser.passwordHash)).toBe(true);
+      expect(mockUser.mustChangePassword).toBe(true);
+      expect(mockUser.tokenVersion).toBe(3);
+      // Conserva estado de bloqueo e inactividad intactos
+      expect(mockUser.isBlocked).toBe(true);
+      expect(mockUser.lockedUntil).toEqual(lockDate);
+      expect(mockUser.failedLoginAttempts).toBe(4);
+
+      expect(mockRefreshTokenRepository.update).toHaveBeenCalledWith(
+        { userId: 'user-uuid-inv', revoked: false },
+        { revoked: true },
+      );
       expect(mockPasswordResetTokenRepository.update).toHaveBeenCalledWith(
         { userId: 'user-uuid-inv', used: false },
         { used: true },
       );
-
-      // Debe guardar nuevo token seguro
-      expect(mockPasswordResetTokenRepository.save).toHaveBeenCalled();
-
-      // Debe despachar correo de invitación
-      expect(mockMailService.sendUserInvitationEmail).toHaveBeenCalledWith(
-        'collaborator@company.com',
-        expect.any(String),
-        'Carlos Ruiz',
-        expect.any(String),
-      );
+      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
     });
 
-    it('DoD Criterio de Aceptación: Reenviar invitación NO cambia los permisos ni desbloquea cuentas por sí mismo', async () => {
-      const lockDate = new Date(Date.now() + 30 * 60 * 1000);
-      const mockBlockedUser = {
-        id: 'blocked-user-id',
-        email: 'blocked@company.com',
-        firstName: 'Ana',
-        lastName: 'Lopez',
-        isBlocked: true,
-        lockedUntil: lockDate,
-        failedLoginAttempts: 3,
-        roles: [{ id: 'role-2', name: 'EMPLEADO' }],
-      } as User;
-
-      mockUserRepository.findOne.mockResolvedValue(mockBlockedUser);
-
-      await service.resendInvitation('blocked-user-id');
-
-      // Se preserva el bloqueo administrativo intacto
-      expect(mockBlockedUser.isBlocked).toBe(true);
-      expect(mockBlockedUser.lockedUntil).toEqual(lockDate);
-      expect(mockBlockedUser.roles).toHaveLength(1);
-      expect(mockBlockedUser.roles[0].name).toBe('EMPLEADO');
-    });
-
-    it('debe lanzar NotFoundException si el usuario a reenviar no existe', async () => {
+    it('debe lanzar NotFoundException si el usuario a rotar no existe', async () => {
       mockUserRepository.findOne.mockResolvedValue(null);
 
-      await expect(service.resendInvitation('non-existent-id')).rejects.toThrow(
+      await expect(service.generateTemporaryPassword('non-existent-id')).rejects.toThrow(
         NotFoundException,
       );
     });
   });
 
-  describe('unlockAndResetPassword', () => {
-    it('debe desbloquear administrativamente la cuenta y enviar enlace de restablecimiento seguro', async () => {
+  describe('unlockUser y unlockAndResetPassword', () => {
+    it('unlockAndResetPassword debe desbloquear usuario activo, rotar passwordHash, incrementar tokenVersion y revocar tokens sin MailService', async () => {
       const mockBlockedUser = {
         id: 'locked-id',
         email: 'locked@company.com',
+        username: 'roberto.mendez',
         firstName: 'Roberto',
         lastName: 'Mendez',
         isBlocked: true,
         lockedUntil: new Date(),
         failedLoginAttempts: 5,
         isActive: true,
+        tokenVersion: 1,
+        passwordHash: 'old-hash',
+        mustChangePassword: false,
         roles: [{ id: 'role-admin', name: 'ADMIN' }],
       } as User;
 
@@ -749,16 +750,62 @@ describe('UsersService', () => {
       expect(result.user.lockedUntil).toBeNull();
       expect(result.user.failedLoginAttempts).toBe(0);
       expect(result.user.mustChangePassword).toBe(true);
-      expect(result.invitationSent).toBe(true);
-      expect((result as any).temporaryPassword).toBeUndefined();
-
-      // Debe enviar el correo de restablecimiento seguro
-      expect(mockMailService.sendPasswordResetEmail).toHaveBeenCalledWith(
-        'locked@company.com',
-        expect.any(String),
-        'Roberto Mendez',
-        expect.any(String),
+      expect(result.user.tokenVersion).toBe(2);
+      expect(typeof result.temporaryPassword).toBe('string');
+      expect(result.temporaryPassword).toHaveLength(16);
+      expect((result as any).invitationSent).toBeUndefined();
+      expect(await bcrypt.compare(result.temporaryPassword, result.user.passwordHash)).toBe(true);
+      expect(mockRefreshTokenRepository.update).toHaveBeenCalledWith(
+        { userId: 'locked-id', revoked: false },
+        { revoked: true },
       );
+      expect(mockPasswordResetTokenRepository.update).toHaveBeenCalledWith(
+        { userId: 'locked-id', used: false },
+        { used: true },
+      );
+      expect(mockMailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
+    it('unlockUser debe limpiar bloqueo sin modificar passwordHash, mustChangePassword ni tokenVersion', async () => {
+      const mockBlockedUser = {
+        id: 'locked-simple-id',
+        email: 'simple@company.com',
+        isBlocked: true,
+        lockedUntil: new Date(),
+        failedLoginAttempts: 5,
+        isActive: true,
+        tokenVersion: 4,
+        passwordHash: 'unchanged-hash',
+        mustChangePassword: false,
+        roles: [{ id: 'role-1', name: 'EMPLEADO' }],
+      } as User;
+
+      mockUserRepository.findOne.mockResolvedValue(mockBlockedUser);
+      mockUserRepository.save.mockImplementation((u) => Promise.resolve(u));
+
+      const result = await service.unlockUser('locked-simple-id');
+
+      expect(result.isBlocked).toBe(false);
+      expect(result.lockedUntil).toBeNull();
+      expect(result.failedLoginAttempts).toBe(0);
+      expect(result.passwordHash).toBe('unchanged-hash');
+      expect(result.mustChangePassword).toBe(false);
+      expect(result.tokenVersion).toBe(4);
+    });
+
+    it('unlockUser y unlockAndResetPassword deben rechazar con 409 Conflict si isActive === false sin reactivar', async () => {
+      const inactiveUser = {
+        id: 'inactive-id',
+        isActive: false,
+        isBlocked: true,
+        failedLoginAttempts: 5,
+      } as User;
+
+      mockUserRepository.findOne.mockResolvedValue(inactiveUser);
+
+      await expect(service.unlockUser('inactive-id')).rejects.toThrow(ConflictException);
+      await expect(service.unlockAndResetPassword('inactive-id')).rejects.toThrow(ConflictException);
+      expect(inactiveUser.isActive).toBe(false);
     });
 
     it('debe lanzar NotFoundException si el usuario no existe', async () => {

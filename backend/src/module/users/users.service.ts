@@ -5,7 +5,6 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
-  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, DataSource } from 'typeorm';
@@ -14,13 +13,13 @@ import * as bcrypt from 'bcrypt';
 import { User } from './entities/user.entity';
 import { Role } from '../roles/entities/role.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
+import { RefreshToken } from './entities/refresh-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { AssignRolesDto } from './dto/assign-roles.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
-import { MailService } from '../mail/services/mail.service';
 import { ModuleCode } from './enums/module-code.enum';
 import {
   normalizeUsername,
@@ -47,8 +46,6 @@ export class UsersService {
     private readonly userModulePermissionRepository: Repository<UserModulePermission>,
     private readonly dataSource: DataSource,
     private readonly refreshTokenService: RefreshTokenService,
-    @Optional()
-    private readonly mailService?: MailService,
   ) {}
 
   private isActorPrivileged(currentUser?: any): boolean {
@@ -786,169 +783,168 @@ export class UsersService {
     return removedUser;
   }
 
+  private async rotateTemporaryPasswordInTransaction(
+    id: string,
+    options: {
+      resetLockout: boolean;
+      requireActive: boolean;
+      event: string;
+    },
+    currentUser?: any,
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.dataSource.transaction(async (manager) => {
+      const userRepo = manager.getRepository(User);
+      const refreshTokenRepo = manager.getRepository(RefreshToken);
+      const resetTokenRepo = manager.getRepository(PasswordResetToken);
+
+      const user = await userRepo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+        withDeleted: false,
+      });
+      if (!user) {
+        throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
+      }
+
+      if (options.requireActive && !user.isActive) {
+        throw new ConflictException({
+          code: 'USER_INACTIVE',
+          message:
+            'No se puede desbloquear una cuenta inactiva o dada de baja',
+        });
+      }
+
+      const temporaryPassword = this.generateSecureTemporaryPassword(16);
+      const passwordHash = await bcrypt.hash(temporaryPassword, 10);
+
+      user.passwordHash = passwordHash;
+      user.mustChangePassword = true;
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+
+      if (options.resetLockout) {
+        user.failedLoginAttempts = 0;
+        user.lockedUntil = null;
+        user.isBlocked = false;
+      }
+
+      const savedUser = await userRepo.save(user);
+
+      await refreshTokenRepo.update(
+        { userId: savedUser.id, revoked: false },
+        { revoked: true },
+      );
+
+      await resetTokenRepo.update(
+        { userId: savedUser.id, used: false },
+        { used: true },
+      );
+
+      const userWithRelations = await userRepo.findOne({
+        where: { id: savedUser.id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+
+      this.logger.log(
+        JSON.stringify({
+          event: options.event,
+          actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
+          targetUserId: savedUser.id,
+          tokenVersion: savedUser.tokenVersion,
+          timestamp: new Date().toISOString(),
+        }),
+      );
+
+      return {
+        user: userWithRelations ?? savedUser,
+        temporaryPassword,
+      };
+    });
+  }
+
+  /**
+   * @deprecated Alias controlado hacia generateTemporaryPassword (sin envío de correo).
+   */
   async resendInvitation(
     id: string,
     currentUser?: any,
-  ): Promise<{ invitationSent: boolean }> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-    });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    await this.passwordResetTokenRepository.update(
-      { userId: user.id, used: false },
-      { used: true },
-    );
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawToken)
-      .digest('hex');
-    const ttlHours = 24;
-    const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
-
-    const resetTokenRecord = this.passwordResetTokenRepository.create({
-      userId: user.id,
-      tokenHash,
-      used: false,
-      expiresAt,
-    });
-    await this.passwordResetTokenRepository.save(resetTokenRecord);
-
-    let invitationSent = false;
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendUserInvitationEmail(
-          user.email,
-          rawToken,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        this.logger.log(
-          `[USER ONBOARDING] Reenvío de invitación exitoso a ${user.email} (id: ${user.id}). Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        this.logger.error(
-          `[USER ONBOARDING FAILURE] Fallo al reenviar invitación a ${user.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
-    return { invitationSent };
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.generateTemporaryPassword(id, currentUser);
   }
 
   async generateTemporaryPassword(
     id: string,
     currentUser?: any,
-  ): Promise<{ invitationSent: boolean }> {
-    return this.resendInvitation(id, currentUser);
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.rotateTemporaryPasswordInTransaction(
+      id,
+      {
+        resetLockout: false,
+        requireActive: false,
+        event: 'USER_TEMP_PASSWORD_GENERATED',
+      },
+      currentUser,
+    );
   }
 
   async unlockUser(id: string, currentUser?: any): Promise<User> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-      relations: ['roles'],
+    return this.dataSource.transaction(async (manager) => {
+      const userRepo = manager.getRepository(User);
+
+      const user = await userRepo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+        withDeleted: false,
+      });
+      if (!user) {
+        throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
+      }
+
+      if (!user.isActive) {
+        throw new ConflictException({
+          code: 'USER_INACTIVE',
+          message:
+            'No se puede desbloquear una cuenta inactiva o dada de baja',
+        });
+      }
+
+      user.failedLoginAttempts = 0;
+      user.lockedUntil = null;
+      user.isBlocked = false;
+
+      const saved = await userRepo.save(user);
+      const userWithRelations = await userRepo.findOne({
+        where: { id: saved.id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+
+      this.logger.log(
+        JSON.stringify({
+          event: 'USER_UNLOCKED',
+          actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
+          targetUserId: id,
+          timestamp: new Date().toISOString(),
+        }),
+      );
+
+      return userWithRelations ?? saved;
     });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.isBlocked = false;
-    user.isActive = true;
-
-    const saved = await this.userRepository.save(user);
-
-    this.logger.log(
-      JSON.stringify({
-        event: 'USER_UNLOCKED',
-        actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
-        targetUserId: id,
-        timestamp: new Date().toISOString(),
-      }),
-    );
-
-    return saved;
   }
 
   async unlockAndResetPassword(
     id: string,
     currentUser?: any,
-  ): Promise<{ user: User; invitationSent: boolean }> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-      relations: ['roles'],
-    });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.isBlocked = false;
-    user.isActive = true;
-    user.mustChangePassword = true;
-
-    await this.passwordResetTokenRepository.update(
-      { userId: user.id, used: false },
-      { used: true },
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.rotateTemporaryPasswordInTransaction(
+      id,
+      {
+        resetLockout: true,
+        requireActive: true,
+        event: 'USER_UNLOCKED_AND_PASSWORD_RESET',
+      },
+      currentUser,
     );
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawToken)
-      .digest('hex');
-    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
-
-    const resetTokenRecord = this.passwordResetTokenRepository.create({
-      userId: user.id,
-      tokenHash,
-      used: false,
-      expiresAt,
-    });
-    await this.passwordResetTokenRepository.save(resetTokenRecord);
-
-    const savedUser = await this.userRepository.save(user);
-
-    let invitationSent = false;
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${savedUser.firstName || ''} ${savedUser.lastName || ''}`.trim() ||
-        undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendPasswordResetEmail(
-          savedUser.email,
-          rawToken,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        this.logger.log(
-          `[USER UNLOCKED AND RESET] Usuario ${savedUser.email} (id: ${savedUser.id}) desbloqueado administrativamente y enlace de restablecimiento enviado. Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        this.logger.error(
-          `[USER UNLOCK_RESET FAILURE] Fallo al despachar correo de restablecimiento tras desbloqueo a ${savedUser.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
-    return {
-      user: savedUser,
-      invitationSent,
-    };
   }
 
   getModulePermissionsCatalog(): Array<{

@@ -206,4 +206,57 @@ describe('UsersController (HTTP & Security Contract)', () => {
       expect(serialized).not.toContain('passwordHash');
     });
   });
+
+  describe('Rotación de contraseña temporal y desbloqueo', () => {
+    it('POST /users/:id/generate-temporary-password debe retornar HTTP 200, Cache-Control: no-store y { status, message, data, temporaryPassword }', async () => {
+      mockUsersService.generateTemporaryPassword.mockResolvedValue({
+        user: mockUserEntity,
+        temporaryPassword: 'New#TempPass1234',
+      });
+
+      const res = await request(app.getHttpServer())
+        .post('/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/generate-temporary-password')
+        .expect(200);
+
+      expect(res.headers['cache-control']).toContain('no-store');
+      expect(res.headers['pragma']).toBe('no-cache');
+      expect(res.body.data.temporaryPassword).toBe('New#TempPass1234');
+      expect(res.body.data.data.username).toBe('ana.garcia');
+      expect(res.body.data.invitationSent).toBeUndefined();
+      expect(JSON.stringify(res.body)).not.toContain('passwordHash');
+    });
+
+    it('PATCH /users/:id/unlock-and-reset-password debe retornar HTTP 200, Cache-Control: no-store y { status, message, data, temporaryPassword }', async () => {
+      mockUsersService.unlockAndResetPassword.mockResolvedValue({
+        user: { ...mockUserEntity, isBlocked: false, failedLoginAttempts: 0 },
+        temporaryPassword: 'Reset#TempPass12',
+      });
+
+      const res = await request(app.getHttpServer())
+        .patch('/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/unlock-and-reset-password')
+        .expect(200);
+
+      expect(res.headers['cache-control']).toContain('no-store');
+      expect(res.headers['pragma']).toBe('no-cache');
+      expect(res.body.data.temporaryPassword).toBe('Reset#TempPass12');
+      expect(res.body.data.invitationSent).toBeUndefined();
+      expect(JSON.stringify(res.body)).not.toContain('passwordHash');
+    });
+
+    it('PATCH /users/:id/unlock debe retornar HTTP 200 con UserResponseDto limpio sin temporaryPassword ni passwordHash', async () => {
+      mockUsersService.unlockUser.mockResolvedValue({
+        ...mockUserEntity,
+        isBlocked: false,
+        failedLoginAttempts: 0,
+      });
+
+      const res = await request(app.getHttpServer())
+        .patch('/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/unlock')
+        .expect(200);
+
+      expect(res.body.data.data.isBlocked).toBe(false);
+      expect(JSON.stringify(res.body)).not.toContain('temporaryPassword');
+      expect(JSON.stringify(res.body)).not.toContain('passwordHash');
+    });
+  });
 });
