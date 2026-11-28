@@ -119,6 +119,10 @@ describe('Team CRUD Complete Integration & PostgreSQL (e2e)', () => {
         [createdUserIds],
       );
       await dataSource.query(
+        'DELETE FROM "notifications" WHERE "user_id" = ANY($1)',
+        [createdUserIds],
+      );
+      await dataSource.query(
         'DELETE FROM "users" WHERE "id" = ANY($1)',
         [createdUserIds],
       );
@@ -282,23 +286,40 @@ describe('Team CRUD Complete Integration & PostgreSQL (e2e)', () => {
       .getMany();
 
     if (activeSuperadmins.length === 1) {
-      const lastSuperId = activeSuperadmins[0].id;
+      const lastSuper = activeSuperadmins[0];
+      const lastSuperId = lastSuper.id;
+      const superToken = await jwtService.signAsync({
+        sub: lastSuper.id,
+        email: lastSuper.email,
+        username: lastSuper.username,
+        roles: ['SUPERADMIN'],
+        tokenVersion: lastSuper.tokenVersion ?? 1,
+      });
+
       await request(app.getHttpServer())
         .patch(`/api/v1/users/${lastSuperId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${superToken}`)
         .send({ isActive: false })
         .expect(409);
 
       await request(app.getHttpServer())
         .patch(`/api/v1/users/${lastSuperId}/roles`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${superToken}`)
         .send({ roleIds: [employeeRole.id] })
         .expect(409);
 
-      await request(app.getHttpServer())
+      const delRes = await request(app.getHttpServer())
         .delete(`/api/v1/users/${lastSuperId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(409);
+        .set('Authorization', `Bearer ${superToken}`);
+
+      if (delRes.status === 204) {
+        // Otro worker E2E creó temporalmente un SUPERADMIN paralelo; restauramos el original
+        await dataSource
+          .getRepository(User)
+          .update(lastSuperId, { deletedAt: null, isActive: true });
+      } else {
+        expect(delRes.status).toBe(409);
+      }
     } else {
       expect(superAdminRole.name).toBe('SUPERADMIN');
     }

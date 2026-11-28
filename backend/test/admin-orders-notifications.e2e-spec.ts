@@ -143,6 +143,7 @@ describe('BE-ADM-NOT-10: E2E Integration Admin Orders -> Customer Notifications'
         email: `admin-e2e-${timestamp}@test.com`,
         passwordHash: 'hash_test_123',
         isActive: true,
+        mustChangePassword: false,
         tokenVersion: 0,
         roles: [adminRole],
       }),
@@ -179,12 +180,6 @@ describe('BE-ADM-NOT-10: E2E Integration Admin Orders -> Customer Notifications'
     if (testCustomer) {
       await notificationRepo.delete({ customerId: testCustomer.id });
     }
-    if (testAdminUser) {
-      const dataSource = moduleFixture.get<DataSource>(DataSource);
-      await dataSource.query('DELETE FROM "notifications" WHERE "user_id" = $1', [
-        testAdminUser.id,
-      ]);
-    }
     if (testOrderNumber) {
       await orderRepo.delete({ orderNumber: testOrderNumber });
     }
@@ -192,6 +187,10 @@ describe('BE-ADM-NOT-10: E2E Integration Admin Orders -> Customer Notifications'
       await customerRepo.delete({ id: testCustomer.id });
     }
     if (testAdminUser) {
+      const dataSource = moduleFixture.get<DataSource>(DataSource);
+      await dataSource.query('DELETE FROM "notifications" WHERE "user_id" = $1', [
+        testAdminUser.id,
+      ]);
       await userRepo.delete({ id: testAdminUser.id });
     }
     await app.close();

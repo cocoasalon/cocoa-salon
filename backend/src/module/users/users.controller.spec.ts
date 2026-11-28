@@ -45,13 +45,12 @@ describe('UsersController (HTTP & Security Contract)', () => {
     getUserModulePermissions: jest.fn(),
     replaceUserModulePermissions: jest.fn(),
     remove: jest.fn(),
-    resendInvitation: jest.fn(),
     generateTemporaryPassword: jest.fn(),
     unlockUser: jest.fn(),
     unlockAndResetPassword: jest.fn(),
   };
 
-  let currentAuthUser: any = {
+  const currentAuthUser: any = {
     id: 'admin-uuid-1',
     username: 'admin.local',
     email: 'admin@salon.local',
@@ -215,7 +214,9 @@ describe('UsersController (HTTP & Security Contract)', () => {
       });
 
       const res = await request(app.getHttpServer())
-        .post('/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/generate-temporary-password')
+        .post(
+          '/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/generate-temporary-password',
+        )
         .expect(200);
 
       expect(res.headers['cache-control']).toContain('no-store');
@@ -233,7 +234,9 @@ describe('UsersController (HTTP & Security Contract)', () => {
       });
 
       const res = await request(app.getHttpServer())
-        .patch('/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/unlock-and-reset-password')
+        .patch(
+          '/users/d3b07384-d113-49cd-a5d6-8c4d5865dec9/unlock-and-reset-password',
+        )
         .expect(200);
 
       expect(res.headers['cache-control']).toContain('no-store');

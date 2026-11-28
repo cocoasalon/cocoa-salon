@@ -9,7 +9,6 @@ import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
-import { MailService } from '../mail/services/mail.service';
 import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -26,7 +25,6 @@ describe('UsersService', () => {
   let userRepository: Repository<User>;
   let roleRepository: Repository<Role>;
   let passwordResetTokenRepository: any;
-  let mailService: any;
 
   const mockQueryBuilder = {
     innerJoin: jest.fn().mockReturnThis(),
@@ -70,21 +68,6 @@ describe('UsersService', () => {
     find: jest.fn().mockResolvedValue([]),
     findBy: jest.fn().mockResolvedValue([]),
     delete: jest.fn().mockResolvedValue({ affected: 1 }),
-  };
-
-  const mockMailService = {
-    sendUserInvitationEmail: jest.fn().mockResolvedValue({
-      providerMessageId: 'resend_inv_123',
-      status: 'accepted',
-      acceptedAt: new Date(),
-      correlationId: 'corr-123',
-    }),
-    sendPasswordResetEmail: jest.fn().mockResolvedValue({
-      providerMessageId: 'resend_reset_123',
-      status: 'accepted',
-      acceptedAt: new Date(),
-      correlationId: 'corr-123',
-    }),
   };
 
   const mockRefreshTokenRepository = {
@@ -144,10 +127,6 @@ describe('UsersService', () => {
           provide: getRepositoryToken(RefreshToken),
           useValue: mockRefreshTokenRepository,
         },
-        {
-          provide: MailService,
-          useValue: mockMailService,
-        },
       ],
     }).compile();
 
@@ -157,7 +136,6 @@ describe('UsersService', () => {
     passwordResetTokenRepository = module.get(
       getRepositoryToken(PasswordResetToken),
     );
-    mailService = module.get<MailService>(MailService);
 
     jest.clearAllMocks();
   });
@@ -218,8 +196,7 @@ describe('UsersService', () => {
       );
       expect(isPasswordMatching).toBe(true);
 
-      // No debe invocar MailService ni generar tokens de invitación en create()
-      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
+      // No debe generar tokens de invitación en create()
       expect(mockPasswordResetTokenRepository.save).not.toHaveBeenCalled();
 
       // Verificar que Logger / auditoría USER_CREATED no contienen temporaryPassword ni passwordHash
@@ -907,7 +884,6 @@ describe('UsersService', () => {
         { userId: 'user-uuid-inv', used: false },
         { used: true },
       );
-      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
     });
 
     it('debe lanzar NotFoundException si el usuario a rotar no existe', async () => {
@@ -959,7 +935,6 @@ describe('UsersService', () => {
         { userId: 'locked-id', used: false },
         { used: true },
       );
-      expect(mockMailService.sendPasswordResetEmail).not.toHaveBeenCalled();
     });
 
     it('unlockUser debe limpiar bloqueo sin modificar passwordHash, mustChangePassword ni tokenVersion', async () => {

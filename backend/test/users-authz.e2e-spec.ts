@@ -184,6 +184,10 @@ describe('Team Authorization Matrix, Module Permissions & SUPERADMIN Concurrency
         [createdUserIds],
       );
       await dataSource.query(
+        'DELETE FROM "notifications" WHERE "user_id" = ANY($1)',
+        [createdUserIds],
+      );
+      await dataSource.query(
         'DELETE FROM "users" WHERE "id" = ANY($1)',
         [createdUserIds],
       );
