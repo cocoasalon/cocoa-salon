@@ -1,31 +1,40 @@
-import { IsString, IsNotEmpty,IsOptional, MaxLength, MinLength } from 'class-validator';
-import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class LoginDto {
-
   @IsOptional()
   _username?: string;
 
   @ApiProperty({
-    description: 'Nombre de usuario ERP (insensible a mayúsculas)',
-    example: 'carlos.lopez',
-    maxLength: 50,
+    description:
+      'Nombre de usuario único para inicio de sesión en ERP (o correo electrónico para compatibilidad)',
+    example: 'juan.perez',
   })
   @IsString({ message: 'El nombre de usuario debe ser una cadena de texto' })
   @IsNotEmpty({ message: 'El nombre de usuario es obligatorio' })
-  @MaxLength(50, {
-    message: 'El nombre de usuario no puede exceder 50 caracteres',
+  get username(): string {
+    return (
+      this._username ||
+      (typeof this.email === 'string' ? this.email.trim() : '')
+    );
+  }
+
+  set username(val: string) {
+    this._username = typeof val === 'string' ? val.trim() : val;
+  }
+
+  @ApiPropertyOptional({
+    description:
+      'Identificador transicional por correo electrónico (compatibilidad heredada)',
+    example: 'juan@example.com',
   })
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim().toLowerCase() : value,
-  )
-  username!: string;
+  @IsOptional()
+  @IsString({ message: 'El correo electrónico debe ser una cadena de texto' })
+  email?: string;
 
   @ApiProperty({
-    description: 'Contraseña de acceso del colaborador',
-    example: 'Colaborador123*',
-    minLength: 6,
+    description: 'Contraseña del usuario',
+    example: 'Password123!',
   })
   @IsString({ message: 'La contraseña debe ser una cadena de texto' })
   @IsNotEmpty({ message: 'La contraseña es obligatoria' })
