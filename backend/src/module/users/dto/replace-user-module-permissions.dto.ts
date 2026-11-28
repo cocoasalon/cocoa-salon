@@ -1,4 +1,5 @@
 import { IsArray, IsString, IsIn } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { VALID_MODULE_CODES } from '../enums/module-code.enum';
 
@@ -10,6 +11,11 @@ export class ReplaceUserModulePermissionsDto {
     type: [String],
     enum: VALID_MODULE_CODES,
   })
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v))
+      : value,
+  )
   @IsArray({ message: 'modulePermissions debe ser un arreglo' })
   @IsString({
     each: true,

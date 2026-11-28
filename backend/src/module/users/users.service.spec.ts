@@ -18,6 +18,8 @@ import { PASSWORD_COMPLEXITY_REGEX } from '../auth/dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { FindUsersQueryDto } from './dto/find-users-query.dto';
+import { AssignRolesDto } from './dto/assign-roles.dto';
+import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -395,7 +397,7 @@ describe('UsersService', () => {
           'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
           'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
         ],
-        modulePermissions: ['Dashboard'],
+        modulePermissions: ['Punto de Venta'],
       });
       const dupErrors = await validate(dupRoleDto);
       const props = dupErrors.map((e) => e.property);
@@ -781,6 +783,82 @@ describe('UsersService', () => {
         'user.id',
         'DESC',
       );
+    });
+  });
+
+  describe('Jerarquía de autorización ADMIN vs SUPERADMIN, DTOs y no-op de sesiones', () => {
+    it('AssignRolesDto debe rechazar roleIds duplicados y ReplaceUserModulePermissionsDto debe normalizar y rechazar null', async () => {
+      const dupAssign = plainToInstance(AssignRolesDto, {
+        roleIds: [
+          'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
+          'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
+        ],
+      });
+      const assignErrors = await validate(dupAssign);
+      expect(assignErrors.map((e) => e.property)).toContain('roleIds');
+
+      const nullMods = plainToInstance(ReplaceUserModulePermissionsDto, {
+        modulePermissions: null,
+      });
+      const modErrors = await validate(nullMods);
+      expect(modErrors.map((e) => e.property)).toContain('modulePermissions');
+    });
+
+    it('ADMIN debe recibir ForbiddenException (403) al intentar mutar, rotar clave o eliminar un SUPERADMIN', async () => {
+      const targetSuper = {
+        id: 'super-target-1',
+        isActive: true,
+        roles: [{ id: 'r-super', name: 'SUPERADMIN' }],
+        modulePermissions: [],
+      } as unknown as User;
+      const adminActor = { id: 'admin-actor-1', roles: ['ADMIN'] };
+
+      mockUserRepository.findOne.mockResolvedValue(targetSuper);
+
+      await expect(
+        service.update('super-target-1', { firstName: 'Hack' }, adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.remove('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.generateTemporaryPassword('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.unlockUser('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+    });
+
+    it('PATCH no-op sin diferencias efectivas no debe incrementar tokenVersion ni revocar sesiones', async () => {
+      const existing = {
+        id: 'user-noop-1',
+        firstName: 'Ana',
+        lastName: 'Lopez',
+        email: 'ana@salon.local',
+        username: 'ana.lopez',
+        isActive: true,
+        tokenVersion: 5,
+        roles: [{ id: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2', name: 'EMPLEADO' }],
+        modulePermissions: [{ moduleCode: 'pos' }],
+      } as unknown as User;
+
+      mockUserRepository.findOne.mockResolvedValue(existing);
+      mockRoleRepository.findBy.mockResolvedValue([
+        { id: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2', name: 'EMPLEADO' },
+      ]);
+      mockUserRepository.save.mockResolvedValue(existing);
+
+      await service.update(
+        'user-noop-1',
+        {
+          roleIds: ['b3b16384-c113-49cd-b5d6-8c4d5865dec2'],
+          modulePermissions: ['pos'],
+        },
+        { id: 'admin-1', roles: ['ADMIN'] },
+      );
+
+      expect(existing.tokenVersion).toBe(5);
+      expect(mockRefreshTokenService.revokeAllUserTokens).not.toHaveBeenCalled();
     });
   });
 

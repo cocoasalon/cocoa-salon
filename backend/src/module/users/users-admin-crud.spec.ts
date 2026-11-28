@@ -318,11 +318,11 @@ describe('Alta y Edición Administrativa de Integrantes (BE-EQP02-04)', () => {
       mockRoleRepository.findBy.mockResolvedValue([{ id: 'role-emp-uuid', name: 'EMPLEADO' }]);
 
       await expect(
-        service.update('super-uuid-1', { roleIds: ['role-emp-uuid'] }, { roles: ['ADMIN'] }),
+        service.update('super-uuid-1', { roleIds: ['role-emp-uuid'] }, { roles: ['SUPERADMIN'] }),
       ).rejects.toThrow(ConflictException);
 
       await expect(
-        service.update('super-uuid-1', { isActive: false }, { roles: ['ADMIN'] }),
+        service.update('super-uuid-1', { isActive: false }, { roles: ['SUPERADMIN'] }),
       ).rejects.toThrow(ConflictException);
     });
   });

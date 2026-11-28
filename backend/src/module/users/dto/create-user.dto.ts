@@ -104,6 +104,11 @@ export class CreateUserDto {
     enum: VALID_MODULE_CODES,
   })
   @IsOptional()
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v))
+      : value,
+  )
   @IsArray({ message: 'Los permisos de módulo deben ser un arreglo' })
   @IsString({
     each: true,
