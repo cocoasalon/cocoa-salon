@@ -69,7 +69,7 @@ export default function CheckoutPage() {
     useState<CheckoutStep | null>("contact");
   const [checkoutStateRestored, setCheckoutStateRestored] = useState(false);
   const sessionIdentity = useSyncExternalStore(subscribeToAuthSession, readAuthSessionIdentity, () => null);
-  const guestLegal = useLegalAcceptances(LEGAL_DOCUMENT_TYPES, !sessionIdentity && currentStep === "payment", "woden_checkout_legal");
+  const guestLegal = useLegalAcceptances(LEGAL_DOCUMENT_TYPES, !sessionIdentity && currentStep === "payment");
 
   const [preview, setPreview] =
     useState<CheckoutPreviewResponse | null>(null);
