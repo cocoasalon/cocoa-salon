@@ -8,8 +8,21 @@ import type { CurrentCustomerPayload } from '../decorators/current-customer.deco
 describe('EcommerceAuthController - Logout & Identity', () => {
   let controller: EcommerceAuthController;
   let service: any;
+  let resetService: any;
 
   beforeEach(async () => {
+    resetService = {
+      forgotPassword: jest.fn().mockResolvedValue({
+        message: 'Si el correo corresponde a una cuenta activa, recibirás las instrucciones para recuperar tu contraseña.',
+      }),
+      verifyResetCode: jest.fn().mockResolvedValue({
+        resetAuthorization: 'grant-opaque-token',
+        expiresIn: 600,
+      }),
+      resetPassword: jest.fn().mockResolvedValue({
+        message: 'Tu contraseña ha sido actualizada. Inicia sesión nuevamente.',
+      }),
+    };
     service = {
       register: jest.fn(),
       validateCredentials: jest.fn(),
@@ -30,7 +43,7 @@ describe('EcommerceAuthController - Logout & Identity', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [EcommerceAuthController],
       providers: [
-        { provide: CustomerPasswordResetService, useValue: {} },
+        { provide: CustomerPasswordResetService, useValue: resetService },
         {
           provide: CustomersService,
           useValue: service,
@@ -447,6 +460,52 @@ describe('EcommerceAuthController - Logout & Identity', () => {
         expect(error.getStatus()).toBe(401);
         expect(error.getResponse().code).toBe('ACCOUNT_DISABLED');
       }
+    });
+  });
+
+  describe('E-commerce Password Reset (forgot/verify/reset)', () => {
+    it('configura Cache-Control: no-store y Pragma: no-cache en forgotPassword, verifyResetCode y resetPassword', async () => {
+      const mockReq = { ip: '127.0.0.1' } as any;
+      const mockRes = { setHeader: jest.fn() } as any;
+
+      const forgotRes = await controller.forgotPassword(
+        { email: 'buyer@example.com' },
+        mockReq,
+        mockRes,
+      );
+      expect(forgotRes.success).toBe(true);
+      expect(mockRes.setHeader).toHaveBeenCalledWith(
+        'Cache-Control',
+        'no-store, no-cache, max-age=0, private',
+      );
+      expect(mockRes.setHeader).toHaveBeenCalledWith('Pragma', 'no-cache');
+
+      const verifyRes = await controller.verifyResetCode(
+        { email: 'buyer@example.com', code: '000047' },
+        mockReq,
+        mockRes,
+      );
+      expect(verifyRes.data).toEqual({
+        resetAuthorization: 'grant-opaque-token',
+        expiresIn: 600,
+      });
+
+      const resetRes = await controller.resetPassword(
+        {
+          resetAuthorization: 'grant-opaque-token',
+          newPassword: 'Password123!',
+          confirmPassword: 'Password123!',
+        },
+        mockReq,
+        mockRes,
+      );
+      expect(resetRes.success).toBe(true);
+      expect(resetService.resetPassword).toHaveBeenCalledWith(
+        'grant-opaque-token',
+        'Password123!',
+        'Password123!',
+        '127.0.0.1',
+      );
     });
   });
 });
