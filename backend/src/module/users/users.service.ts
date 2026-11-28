@@ -5,7 +5,6 @@ import {
   ForbiddenException,
   BadRequestException,
   Logger,
-  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, DataSource } from 'typeorm';
@@ -20,9 +19,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
-import { MailService } from '../mail/services/mail.service';
 import { ModuleCode } from './enums/module-code.enum';
-import { generateTemporaryPassword } from '../../common/utils/security.util';
 import {
   normalizeUsername,
   isValidUsername,
@@ -48,8 +45,6 @@ export class UsersService {
     private readonly userModulePermissionRepository: Repository<UserModulePermission>,
     private readonly dataSource: DataSource,
     private readonly refreshTokenService: RefreshTokenService,
-    @Optional()
-    private readonly mailService?: MailService,
   ) {}
 
   private isActorPrivileged(currentUser?: any): boolean {
@@ -67,6 +62,119 @@ export class UsersService {
     });
   }
 
+  generateSecureTemporaryPassword(length: number = 16): string {
+    const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lowercase = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const specialChars = '!@#$%^&*()_+-=[]{}|;:,.<>?';
+    const allChars = uppercase + lowercase + digits + specialChars;
+
+    const pick = (charSet: string): string =>
+      charSet[crypto.randomInt(0, charSet.length)];
+
+    const chars: string[] = [
+      pick(uppercase),
+      pick(lowercase),
+      pick(digits),
+      pick(specialChars),
+    ];
+
+    for (let i = chars.length; i < length; i++) {
+      chars.push(pick(allChars));
+    }
+
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    return chars.join('');
+  }
+
+  private async findUserByEmailLiteral(
+    repo: Repository<User>,
+    normalizedEmail: string,
+  ): Promise<User | null> {
+    if (typeof repo.createQueryBuilder === 'function') {
+      const qb = repo.createQueryBuilder('user');
+      if (
+        qb &&
+        typeof qb.withDeleted === 'function' &&
+        typeof qb.where === 'function' &&
+        typeof qb.getOne === 'function'
+      ) {
+        return qb
+          .withDeleted()
+          .where('LOWER(user.email) = :email', { email: normalizedEmail })
+          .getOne();
+      }
+    }
+    if (typeof repo.findOne === 'function') {
+      return repo.findOne({
+        where: { email: normalizedEmail },
+        withDeleted: true,
+      });
+    }
+    return null;
+  }
+
+  private async findUserByUsernameLiteral(
+    repo: Repository<User>,
+    normalizedUsername: string,
+  ): Promise<User | null> {
+    if (typeof repo.createQueryBuilder === 'function') {
+      const qb = repo.createQueryBuilder('user');
+      if (
+        qb &&
+        typeof qb.withDeleted === 'function' &&
+        typeof qb.where === 'function' &&
+        typeof qb.getOne === 'function'
+      ) {
+        return qb
+          .withDeleted()
+          .where('LOWER(user.username) = :username', {
+            username: normalizedUsername,
+          })
+          .getOne();
+      }
+    }
+    if (typeof repo.findOne === 'function') {
+      return repo.findOne({
+        where: { username: normalizedUsername },
+        withDeleted: true,
+      });
+    }
+    return null;
+  }
+
+  private mapUniqueViolationError(
+    dbError: any,
+    finalUsername: string,
+  ): ConflictException {
+    const constraint = String(dbError?.constraint || '').toLowerCase();
+    const detail = String(dbError?.detail || '').toLowerCase();
+
+    if (constraint.includes('username') || detail.includes('(username)')) {
+      return new ConflictException({
+        code: 'USERNAME_ALREADY_EXISTS',
+        message: `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
+      });
+    }
+
+    if (constraint.includes('email') || detail.includes('(email)')) {
+      return new ConflictException({
+        code: 'EMAIL_ALREADY_EXISTS',
+        message: 'El correo electrónico ya está registrado',
+      });
+    }
+
+    return new ConflictException({
+      code: 'CONFLICT',
+      message:
+        'Conflicto de unicidad: el correo o nombre de usuario ya se encuentra registrado',
+    });
+  }
+
   async create(createUserDto: CreateUserDto, currentUser?: any) {
     const normalizedEmail = createUserDto.email.trim().toLowerCase();
     const explicitUsername = createUserDto.username
@@ -75,43 +183,55 @@ export class UsersService {
 
     if (explicitUsername && !isValidUsername(explicitUsername)) {
       throw new BadRequestException(
-        'El nombre de usuario debe tener entre 3 y 30 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
+        'El nombre de usuario debe tener entre 3 y 50 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
       );
     }
 
-    const existingUser = await this.userRepository.findOne({
-      where: { email: normalizedEmail },
-    });
+    const existingUser = await this.findUserByEmailLiteral(
+      this.userRepository,
+      normalizedEmail,
+    );
     if (existingUser) {
-      throw new ConflictException('El correo electrónico ya está registrado');
+      throw new ConflictException({
+        code: 'EMAIL_ALREADY_EXISTS',
+        message: existingUser.deletedAt
+          ? 'El correo electrónico pertenece a una cuenta dada de baja y no puede reutilizarse'
+          : 'El correo electrónico ya está registrado',
+      });
     }
 
     if (explicitUsername) {
-      const existingUsernameUser = await this.userRepository
-        .createQueryBuilder('user')
-        .where('LOWER(user.username) = LOWER(:username)', {
-          username: explicitUsername,
-        })
-        .getOne();
+      const existingUsernameUser = await this.findUserByUsernameLiteral(
+        this.userRepository,
+        explicitUsername,
+      );
       if (existingUsernameUser) {
-        throw new ConflictException(
-          `El nombre de usuario "${explicitUsername}" ya se encuentra registrado`,
-        );
+        throw new ConflictException({
+          code: 'USERNAME_ALREADY_EXISTS',
+          message: existingUsernameUser.deletedAt
+            ? `El nombre de usuario "${explicitUsername}" pertenece a una cuenta dada de baja y no puede reutilizarse`
+            : `El nombre de usuario "${explicitUsername}" ya se encuentra registrado`,
+        });
       }
     }
 
-    const { savedUser, tempPassword } = await this.dataSource.transaction(
+    const { savedUser, temporaryPassword } = await this.dataSource.transaction(
       async (manager) => {
         const userRepo = manager.getRepository(User);
         const roleRepo = manager.getRepository(Role);
         const umpRepo = manager.getRepository(UserModulePermission);
-        const resetTokenRepo = manager.getRepository(PasswordResetToken);
 
-        const doubleCheck = await userRepo.findOne({
-          where: { email: normalizedEmail },
-        });
+        const doubleCheck = await this.findUserByEmailLiteral(
+          userRepo,
+          normalizedEmail,
+        );
         if (doubleCheck) {
-          throw new ConflictException('El correo electrónico ya está registrado');
+          throw new ConflictException({
+            code: 'EMAIL_ALREADY_EXISTS',
+            message: doubleCheck.deletedAt
+              ? 'El correo electrónico pertenece a una cuenta dada de baja y no puede reutilizarse'
+              : 'El correo electrónico ya está registrado',
+          });
         }
 
         let finalUsername = explicitUsername;
@@ -121,51 +241,30 @@ export class UsersService {
           let suffix = 1;
 
           while (true) {
-            let exists: User | null = null;
-            if (typeof userRepo.createQueryBuilder === 'function') {
-              const qb = userRepo.createQueryBuilder('user');
-              if (qb && typeof qb.where === 'function' && typeof qb.getOne === 'function') {
-                exists = await qb
-                  .where('LOWER(user.username) = LOWER(:username)', {
-                    username: candidate,
-                  })
-                  .getOne();
-              }
-            } else if (typeof userRepo.findOne === 'function') {
-              exists = await userRepo.findOne({
-                where: { username: candidate },
-              });
-            }
-
+            const exists = await this.findUserByUsernameLiteral(
+              userRepo,
+              candidate,
+            );
             if (!exists) {
               finalUsername = candidate;
               break;
             }
 
-            candidate = `${baseCandidate.slice(0, 30 - String(suffix).length)}${suffix}`;
+            candidate = `${baseCandidate.slice(0, 50 - String(suffix).length)}${suffix}`;
             suffix += 1;
           }
         } else {
-          let doubleCheckUsername: User | null = null;
-          if (typeof userRepo.createQueryBuilder === 'function') {
-            const qb = userRepo.createQueryBuilder('user');
-            if (qb && typeof qb.where === 'function' && typeof qb.getOne === 'function') {
-              doubleCheckUsername = await qb
-                .where('LOWER(user.username) = LOWER(:username)', {
-                  username: finalUsername,
-                })
-                .getOne();
-            }
-          } else if (typeof userRepo.findOne === 'function') {
-            doubleCheckUsername = await userRepo.findOne({
-              where: { username: finalUsername },
-            });
-          }
-
+          const doubleCheckUsername = await this.findUserByUsernameLiteral(
+            userRepo,
+            finalUsername,
+          );
           if (doubleCheckUsername) {
-            throw new ConflictException(
-              `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
-            );
+            throw new ConflictException({
+              code: 'USERNAME_ALREADY_EXISTS',
+              message: doubleCheckUsername.deletedAt
+                ? `El nombre de usuario "${finalUsername}" pertenece a una cuenta dada de baja y no puede reutilizarse`
+                : `El nombre de usuario "${finalUsername}" ya se encuentra registrado`,
+            });
           }
         }
 
@@ -187,8 +286,8 @@ export class UsersService {
           );
         }
 
-        const tempPassword = generateTemporaryPassword(12);
-        const passwordHash = await bcrypt.hash(tempPassword, 10);
+        const temporaryPassword = this.generateSecureTemporaryPassword(16);
+        const passwordHash = await bcrypt.hash(temporaryPassword, 10);
 
         const user = userRepo.create({
           firstName: createUserDto.firstName.trim(),
@@ -210,9 +309,7 @@ export class UsersService {
           saved = await userRepo.save(user);
         } catch (dbError: any) {
           if (dbError?.code === '23505') {
-            throw new ConflictException(
-              'Conflicto de unicidad: el correo o nombre de usuario ya se encuentra registrado',
-            );
+            throw this.mapUniqueViolationError(dbError, finalUsername);
           }
           throw dbError;
         }
@@ -241,22 +338,6 @@ export class UsersService {
           }
         }
 
-        const raw = crypto.randomBytes(32).toString('hex');
-        const tokenHash = crypto
-          .createHash('sha256')
-          .update(raw)
-          .digest('hex');
-        const ttlHours = 24;
-        const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
-
-        const resetTokenRecord = resetTokenRepo.create({
-          userId: saved.id,
-          tokenHash,
-          used: false,
-          expiresAt,
-        });
-        await resetTokenRepo.save(resetTokenRecord);
-
         (saved as any).modulePermissions = assignedModules;
 
         this.logger.log(
@@ -271,42 +352,13 @@ export class UsersService {
           }),
         );
 
-        return { savedUser: saved, tempPassword };
+        return { savedUser: saved, temporaryPassword };
       },
     );
 
-    let invitationSent = false;
-    let deliveryStatus = 'PENDING';
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${savedUser.firstName || ''} ${savedUser.lastName || ''}`.trim() ||
-        undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendUserInvitationEmail(
-          savedUser.email,
-          tempPassword,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        deliveryStatus = 'SENT';
-        this.logger.log(
-          `[USER ONBOARDING] Invitación enviada exitosamente a ${savedUser.email} (id: ${savedUser.id}). Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        deliveryStatus = 'FAILED';
-        this.logger.error(
-          `[USER ONBOARDING FAILURE] Fallo al entregar correo de invitación a ${savedUser.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
     return {
       user: savedUser,
-      invitationSent,
-      deliveryStatus,
+      temporaryPassword,
     };
   }
 
@@ -730,169 +782,164 @@ export class UsersService {
     return removedUser;
   }
 
+  private async rotateTemporaryPasswordInTransaction(
+    id: string,
+    options: {
+      resetLockout: boolean;
+      requireActive: boolean;
+      event: string;
+    },
+    currentUser?: any,
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.dataSource.transaction(async (manager) => {
+      const userRepo = manager.getRepository(User);
+      const resetTokenRepo = manager.getRepository(PasswordResetToken);
+
+      const user = await userRepo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+        withDeleted: false,
+      });
+      if (!user) {
+        throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
+      }
+
+      if (options.requireActive && !user.isActive) {
+        throw new ConflictException({
+          code: 'USER_INACTIVE',
+          message:
+            'No se puede desbloquear una cuenta inactiva o dada de baja',
+        });
+      }
+
+      const temporaryPassword = this.generateSecureTemporaryPassword(16);
+      const passwordHash = await bcrypt.hash(temporaryPassword, 10);
+
+      user.passwordHash = passwordHash;
+      user.mustChangePassword = true;
+      user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+
+      if (options.resetLockout) {
+        user.failedLoginAttempts = 0;
+        user.lockedUntil = null;
+        user.isBlocked = false;
+      }
+
+      const savedUser = await userRepo.save(user);
+
+      await this.refreshTokenService.revokeAllUserTokens(savedUser.id, manager);
+
+      await resetTokenRepo.update(
+        { userId: savedUser.id, used: false },
+        { used: true },
+      );
+
+      const userWithRelations = await userRepo.findOne({
+        where: { id: savedUser.id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+
+      this.logger.log(
+        JSON.stringify({
+          event: options.event,
+          actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
+          targetUserId: savedUser.id,
+          tokenVersion: savedUser.tokenVersion,
+          timestamp: new Date().toISOString(),
+        }),
+      );
+
+      return {
+        user: userWithRelations ?? savedUser,
+        temporaryPassword,
+      };
+    });
+  }
+
+  /**
+   * @deprecated Alias controlado hacia generateTemporaryPassword (sin envío de correo).
+   */
   async resendInvitation(
     id: string,
     currentUser?: any,
-  ): Promise<{ invitationSent: boolean }> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-    });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    await this.passwordResetTokenRepository.update(
-      { userId: user.id, used: false },
-      { used: true },
-    );
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawToken)
-      .digest('hex');
-    const ttlHours = 24;
-    const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
-
-    const resetTokenRecord = this.passwordResetTokenRepository.create({
-      userId: user.id,
-      tokenHash,
-      used: false,
-      expiresAt,
-    });
-    await this.passwordResetTokenRepository.save(resetTokenRecord);
-
-    let invitationSent = false;
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${user.firstName || ''} ${user.lastName || ''}`.trim() || undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendUserInvitationEmail(
-          user.email,
-          rawToken,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        this.logger.log(
-          `[USER ONBOARDING] Reenvío de invitación exitoso a ${user.email} (id: ${user.id}). Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        this.logger.error(
-          `[USER ONBOARDING FAILURE] Fallo al reenviar invitación a ${user.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
-    return { invitationSent };
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.generateTemporaryPassword(id, currentUser);
   }
 
   async generateTemporaryPassword(
     id: string,
     currentUser?: any,
-  ): Promise<{ invitationSent: boolean }> {
-    return this.resendInvitation(id, currentUser);
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.rotateTemporaryPasswordInTransaction(
+      id,
+      {
+        resetLockout: false,
+        requireActive: false,
+        event: 'USER_TEMP_PASSWORD_GENERATED',
+      },
+      currentUser,
+    );
   }
 
   async unlockUser(id: string, currentUser?: any): Promise<User> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-      relations: ['roles'],
+    return this.dataSource.transaction(async (manager) => {
+      const userRepo = manager.getRepository(User);
+
+      const user = await userRepo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+        withDeleted: false,
+      });
+      if (!user) {
+        throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
+      }
+
+      if (!user.isActive) {
+        throw new ConflictException({
+          code: 'USER_INACTIVE',
+          message:
+            'No se puede desbloquear una cuenta inactiva o dada de baja',
+        });
+      }
+
+      user.failedLoginAttempts = 0;
+      user.lockedUntil = null;
+      user.isBlocked = false;
+
+      const saved = await userRepo.save(user);
+      const userWithRelations = await userRepo.findOne({
+        where: { id: saved.id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+
+      this.logger.log(
+        JSON.stringify({
+          event: 'USER_UNLOCKED',
+          actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
+          targetUserId: id,
+          timestamp: new Date().toISOString(),
+        }),
+      );
+
+      return userWithRelations ?? saved;
     });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.isBlocked = false;
-    user.isActive = true;
-
-    const saved = await this.userRepository.save(user);
-
-    this.logger.log(
-      JSON.stringify({
-        event: 'USER_UNLOCKED',
-        actorId: currentUser?.id || currentUser?.userId || 'SYSTEM',
-        targetUserId: id,
-        timestamp: new Date().toISOString(),
-      }),
-    );
-
-    return saved;
   }
 
   async unlockAndResetPassword(
     id: string,
     currentUser?: any,
-  ): Promise<{ user: User; invitationSent: boolean }> {
-    const user = await this.userRepository.findOne({
-      where: { id },
-      relations: ['roles'],
-    });
-    if (!user) {
-      throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
-    }
-
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
-    user.isBlocked = false;
-    user.isActive = true;
-    user.mustChangePassword = true;
-
-    await this.passwordResetTokenRepository.update(
-      { userId: user.id, used: false },
-      { used: true },
+  ): Promise<{ user: User; temporaryPassword: string }> {
+    return this.rotateTemporaryPasswordInTransaction(
+      id,
+      {
+        resetLockout: true,
+        requireActive: true,
+        event: 'USER_UNLOCKED_AND_PASSWORD_RESET',
+      },
+      currentUser,
     );
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(rawToken)
-      .digest('hex');
-    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
-
-    const resetTokenRecord = this.passwordResetTokenRepository.create({
-      userId: user.id,
-      tokenHash,
-      used: false,
-      expiresAt,
-    });
-    await this.passwordResetTokenRepository.save(resetTokenRecord);
-
-    const savedUser = await this.userRepository.save(user);
-
-    let invitationSent = false;
-    if (this.mailService) {
-      const correlationId = crypto.randomUUID();
-      const fullName =
-        `${savedUser.firstName || ''} ${savedUser.lastName || ''}`.trim() ||
-        undefined;
-
-      try {
-        const mailResponse = await this.mailService.sendPasswordResetEmail(
-          savedUser.email,
-          rawToken,
-          fullName,
-          correlationId,
-        );
-        invitationSent = true;
-        this.logger.log(
-          `[USER UNLOCKED AND RESET] Usuario ${savedUser.email} (id: ${savedUser.id}) desbloqueado administrativamente y enlace de restablecimiento enviado. Status: ${mailResponse.status} | CorrelationId: ${correlationId}`,
-        );
-      } catch (mailError: any) {
-        this.logger.error(
-          `[USER UNLOCK_RESET FAILURE] Fallo al despachar correo de restablecimiento tras desbloqueo a ${savedUser.email}. CorrelationId: ${correlationId} | Error: ${mailError.message}`,
-        );
-      }
-    }
-
-    return {
-      user: savedUser,
-      invitationSent,
-    };
   }
 
   getModulePermissionsCatalog(): Array<{

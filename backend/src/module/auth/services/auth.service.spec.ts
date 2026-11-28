@@ -280,7 +280,12 @@ describe('AuthService (Pruebas Unitarias de Seguridad)', () => {
 
       expect(dbUser.mustChangePassword).toBe(false);
       expect(dbUser.isBlocked).toBe(false);
+      expect(dbUser.tokenVersion).toBe(1);
       expect(userRepository.save).toHaveBeenCalledWith(dbUser);
+      expect(refreshTokenRepository.update).toHaveBeenCalledWith(
+        { userId: mockUser.id, revoked: false },
+        { revoked: true },
+      );
     });
 
     it('Prueba: cambio de contraseña con contraseña actual incorrecta', async () => {

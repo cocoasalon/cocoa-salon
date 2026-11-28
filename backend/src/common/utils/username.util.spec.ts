@@ -19,16 +19,16 @@ describe('UsernameUtil (BE-ERP-USERNAME)', () => {
   });
 
   describe('isValidUsername', () => {
-    it('debe aceptar nombres de usuario válidos de 3 a 30 caracteres alfanuméricos, punto, guion o guion bajo', () => {
+    it('debe aceptar nombres de usuario válidos de 3 a 50 caracteres alfanuméricos, punto, guion o guion bajo', () => {
       expect(isValidUsername('usr')).toBe(true);
       expect(isValidUsername('fernando.dev')).toBe(true);
       expect(isValidUsername('carlos_lopez-99')).toBe(true);
-      expect(isValidUsername('a'.repeat(30))).toBe(true);
+      expect(isValidUsername('a'.repeat(50))).toBe(true);
     });
 
     it('debe rechazar nombres de usuario inválidos (longitud, caracteres prohibidos, mayúsculas no normalizadas)', () => {
       expect(isValidUsername('ab')).toBe(false); // muy corto
-      expect(isValidUsername('a'.repeat(31))).toBe(false); // muy largo
+      expect(isValidUsername('a'.repeat(51))).toBe(false); // muy largo
       expect(isValidUsername('fernando@dev')).toBe(false); // carácter prohibido
       expect(isValidUsername('carlos lopez')).toBe(false); // espacio intermedio
       expect(isValidUsername('FERNANDO')).toBe(false); // mayúscula no normalizada

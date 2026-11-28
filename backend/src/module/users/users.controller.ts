@@ -13,6 +13,7 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  Header,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -26,7 +27,10 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { AssignRolesDto } from './dto/assign-roles.dto';
 import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 import { plainToInstance } from 'class-transformer';
-import { UserResponseDto } from './dto/user-response.dto';
+import {
+  CreateUserResponseDto,
+  UserResponseDto,
+} from './dto/user-response.dto';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -54,75 +58,18 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'SUPERADMIN')
   @ApiOperation({
-    summary: 'Crear un nuevo usuario e invitar por correo',
+    summary: 'Crear un nuevo colaborador con contraseña temporal de un solo uso',
     description:
-      'Crea un nuevo usuario administrativo en el sistema con un conjunto de roles y permisos de módulo, generando una invitación de un solo uso por correo electrónico mediante MailService sin exponer contraseñas.',
+      'Crea un nuevo colaborador en el sistema con roles y permisos de módulo, generando criptográficamente una contraseña temporal de 16 caracteres que se retorna una única vez en la respuesta sin enviarla por correo ni almacenarla en texto plano.',
   })
   @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @ApiCreatedResponse({
     description:
-      'El usuario ha sido creado exitosamente y se ha enviado la invitación por correo electrónico.',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'success' },
-        message: {
-          type: 'string',
-          example:
-            'Usuario creado exitosamente. Se ha enviado una invitación por correo electrónico para configurar su acceso.',
-        },
-        data: {
-          type: 'object',
-          properties: {
-            id: {
-              type: 'string',
-              example: 'f8d3848b-d113-49cd-a5d6-8c4d5865dec9',
-            },
-            firstName: { type: 'string', example: 'Juan' },
-            lastName: { type: 'string', example: 'Pérez' },
-            email: { type: 'string', example: 'juan.perez@ecommerce.local' },
-            isActive: { type: 'boolean', example: true },
-            mustChangePassword: { type: 'boolean', example: true },
-            failedLoginAttempts: { type: 'integer', example: 0 },
-            lockedUntil: {
-              type: 'string',
-              format: 'date-time',
-              example: null,
-              nullable: true,
-            },
-            createdAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            updatedAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            roles: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  id: {
-                    type: 'string',
-                    example: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
-                  },
-                  name: { type: 'string', example: 'CLIENTE' },
-                  description: {
-                    type: 'string',
-                    example: 'Cliente de la tienda',
-                  },
-                },
-              },
-            },
-          },
-        },
-        invitationSent: { type: 'boolean', example: true },
-        deliveryStatus: { type: 'string', example: 'SENT' },
-      },
-    },
+      'El usuario ha sido creado exitosamente. Entrega temporaryPassword una única vez.',
+    type: CreateUserResponseDto,
   })
   @ApiUnauthorizedResponse({
     description: 'No autorizado: Token de acceso no válido o no enviado.',
@@ -136,7 +83,7 @@ export class UsersController {
   })
   @ApiForbiddenResponse({
     description:
-      'Acceso denegado: El usuario no cuenta con el permiso users:create requerido.',
+      'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN y privilegios suficientes.',
     schema: {
       type: 'object',
       properties: {
@@ -148,7 +95,7 @@ export class UsersController {
   })
   @ApiConflictResponse({
     description:
-      'Conflicto: El correo electrónico especificado ya se encuentra registrado.',
+      'Conflicto: El correo electrónico o nombre de usuario especificado ya se encuentra registrado.',
     schema: {
       type: 'object',
       properties: {
@@ -156,7 +103,7 @@ export class UsersController {
         message: {
           type: 'string',
           example:
-            'El correo electrónico "juan.perez@ecommerce.local" ya se encuentra registrado',
+            'El correo electrónico "colaborador.ejemplo@salon.local" ya se encuentra registrado',
         },
         error: { type: 'string', example: 'Conflict' },
       },
@@ -179,7 +126,8 @@ export class UsersController {
     },
   })
   @ApiBadRequestResponse({
-    description: 'Solicitud incorrecta: Datos malformados o parámetros de entrada no válidos.',
+    description:
+      'Solicitud incorrecta: Datos malformados, username inválido o código de módulo no reconocido.',
     schema: {
       type: 'object',
       properties: {
@@ -190,21 +138,24 @@ export class UsersController {
   })
   @ApiBody({
     type: CreateUserDto,
-    description: 'Datos del nuevo usuario a crear',
+    description: 'Datos del nuevo colaborador a crear',
   })
-  async create(@Request() req: any, @Body() createUserDto: CreateUserDto) {
-    const { user, invitationSent, deliveryStatus } =
-      await this.usersService.create(createUserDto, req.user);
+  async create(
+    @Request() req: any,
+    @Body() createUserDto: CreateUserDto,
+  ): Promise<CreateUserResponseDto> {
+    const { user, temporaryPassword } = await this.usersService.create(
+      createUserDto,
+      req.user,
+    );
     const serializedUser = plainToInstance(UserResponseDto, user, {
       excludeExtraneousValues: true,
     });
     return {
       status: 'success',
-      message:
-        'Usuario creado exitosamente. Se ha enviado una invitación por correo electrónico para configurar su acceso.',
+      message: 'Usuario creado exitosamente.',
       data: serializedUser,
-      invitationSent,
-      deliveryStatus,
+      temporaryPassword,
     };
   }
 
@@ -1187,12 +1138,15 @@ export class UsersController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'SUPERADMIN')
-  @ApiOperation({
-    summary: 'Reenviar invitación de acceso o enlace seguro para el usuario',
-    description:
-      'Genera un nuevo enlace de invitación de acceso de un solo uso y lo envía de forma segura por correo electrónico sin exponer contraseñas en claro ni alterar el estado de bloqueo administrativo.',
-  })
   @Post([':id/resend-invitation', ':id/generate-temporary-password'])
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
+  @ApiOperation({
+    summary: 'Generar nueva contraseña temporal de un solo uso',
+    description:
+      'Rota transaccionalmente la contraseña temporal de 16 caracteres, incrementa tokenVersion y revoca sesiones/tokens previos sin enviar correos. La ruta :id/resend-invitation se mantiene como alias controlado.',
+  })
   @ApiParam({
     name: 'id',
     type: String,
@@ -1201,34 +1155,21 @@ export class UsersController {
   })
   @ApiOkResponse({
     description:
-      'La invitación de acceso ha sido enviada exitosamente por correo electrónico.',
-    schema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', example: 'success' },
-        message: {
-          type: 'string',
-          example:
-            'Invitación de acceso enviada exitosamente por correo electrónico',
-        },
-        invitationSent: { type: 'boolean', example: true },
-        deliveryStatus: { type: 'string', example: 'SENT' },
-      },
-    },
+      'Contraseña temporal generada exitosamente. Se entrega una única vez sin almacenarla en texto plano.',
+    type: CreateUserResponseDto,
   })
-  @ApiUnauthorizedResponse({
-    description: 'No autorizado: Token de acceso no válido o no enviado.',
+  @ApiBadRequestResponse({
+    description: 'Solicitud incorrecta: ID con formato UUID inválido.',
     schema: {
       type: 'object',
       properties: {
-        statusCode: { type: 'integer', example: 401 },
-        message: { type: 'string', example: 'Unauthorized' },
+        statusCode: { type: 'integer', example: 400 },
+        message: { type: 'string', example: 'Validation failed (uuid is expected)' },
       },
     },
   })
   @ApiForbiddenResponse({
-    description:
-      'Acceso denegado: El usuario no cuenta con el permiso users:update requerido.',
+    description: 'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN.',
     schema: {
       type: 'object',
       properties: {
@@ -1240,7 +1181,7 @@ export class UsersController {
   })
   @ApiNotFoundResponse({
     description:
-      'No encontrado: El usuario especificado no existe en la base de datos.',
+      'No encontrado: El usuario especificado no existe o ha sido dado de baja.',
     schema: {
       type: 'object',
       properties: {
@@ -1253,14 +1194,17 @@ export class UsersController {
   async generateTemporaryPassword(
     @Request() req: any,
     @Param('id', ParseUUIDPipe) id: string,
-  ) {
-    const { invitationSent } =
+  ): Promise<CreateUserResponseDto> {
+    const { user, temporaryPassword } =
       await this.usersService.generateTemporaryPassword(id, req.user);
+    const serializedUser = plainToInstance(UserResponseDto, user, {
+      excludeExtraneousValues: true,
+    });
     return {
       status: 'success',
-      message:
-        'Invitación de acceso enviada exitosamente por correo electrónico',
-      invitationSent,
+      message: 'Contraseña temporal generada exitosamente.',
+      data: serializedUser,
+      temporaryPassword,
     };
   }
 
@@ -1269,7 +1213,7 @@ export class UsersController {
   @ApiOperation({
     summary: 'Desbloquear un usuario bloqueado',
     description:
-      'Desbloquea una cuenta de usuario que ha sido bloqueada debido a intentos fallidos de inicio de sesión, reiniciando su contador de intentos, expirando su bloqueo y asegurando que esté activo.',
+      'Desbloquea una cuenta activa bloqueada por intentos fallidos, reiniciando su contador de intentos y expirando el bloqueo sin modificar su contraseña ni reactivar cuentas inactivas.',
   })
   @ApiParam({
     name: 'id',
@@ -1294,12 +1238,13 @@ export class UsersController {
               type: 'string',
               example: 'f8d3848b-d113-49cd-a5d6-8c4d5865dec9',
             },
-            firstName: { type: 'string', example: 'Juan' },
-            lastName: { type: 'string', example: 'Pérez' },
-            email: { type: 'string', example: 'juan.perez@ecommerce.local' },
+            firstName: { type: 'string', example: 'Ana' },
+            lastName: { type: 'string', example: 'García' },
+            username: { type: 'string', example: 'ana.garcia' },
+            email: { type: 'string', example: 'ana.garcia@salon.local' },
             isActive: { type: 'boolean', example: true },
             isBlocked: { type: 'boolean', example: false },
-            mustChangePassword: { type: 'boolean', example: true },
+            mustChangePassword: { type: 'boolean', example: false },
             failedLoginAttempts: { type: 'integer', example: 0 },
             lockedUntil: {
               type: 'string',
@@ -1307,35 +1252,18 @@ export class UsersController {
               example: null,
               nullable: true,
             },
-            createdAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            updatedAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            roles: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  id: {
-                    type: 'string',
-                    example: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
-                  },
-                  name: { type: 'string', example: 'CLIENTE' },
-                  description: {
-                    type: 'string',
-                    example: 'Cliente de la tienda',
-                  },
-                },
-              },
-            },
           },
         },
+      },
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'Solicitud incorrecta: ID con formato UUID inválido.',
+    schema: {
+      type: 'object',
+      properties: {
+        statusCode: { type: 'integer', example: 400 },
+        message: { type: 'string', example: 'Validation failed (uuid is expected)' },
       },
     },
   })
@@ -1350,8 +1278,7 @@ export class UsersController {
     },
   })
   @ApiForbiddenResponse({
-    description:
-      'Acceso denegado: El usuario no cuenta con el permiso users:update requerido.',
+    description: 'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN.',
     schema: {
       type: 'object',
       properties: {
@@ -1363,13 +1290,27 @@ export class UsersController {
   })
   @ApiNotFoundResponse({
     description:
-      'No encontrado: El usuario especificado no existe en la base de datos.',
+      'No encontrado: El usuario especificado no existe o ha sido dado de baja.',
     schema: {
       type: 'object',
       properties: {
         statusCode: { type: 'integer', example: 404 },
         message: { type: 'string', example: 'Usuario no encontrado' },
         error: { type: 'string', example: 'Not Found' },
+      },
+    },
+  })
+  @ApiConflictResponse({
+    description:
+      'Conflicto: La cuenta está inactiva (isActive = false) y no puede desbloquearse sin reactivación explícita.',
+    schema: {
+      type: 'object',
+      properties: {
+        statusCode: { type: 'integer', example: 409 },
+        message: {
+          type: 'string',
+          example: 'No se puede desbloquear una cuenta inactiva o dada de baja',
+        },
       },
     },
   })
@@ -1391,10 +1332,12 @@ export class UsersController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN', 'SUPERADMIN')
+  @Header('Cache-Control', 'no-store')
+  @Header('Pragma', 'no-cache')
   @ApiOperation({
-    summary: 'Desbloquear un usuario y restablecer su contraseña',
+    summary: 'Desbloquear cuenta activa y rotar contraseña temporal',
     description:
-      'Desbloquea la cuenta del usuario reiniciando sus contadores de bloqueo, lo activa si estaba inactivo y genera de forma atómica una contraseña temporal.',
+      'Desbloquea una cuenta activa (isActive = true), rota su contraseña temporal de 16 caracteres, incrementa tokenVersion y revoca sesiones/tokens previos de forma atómica sin enviar correos.',
   })
   @ApiParam({
     name: 'id',
@@ -1404,67 +1347,16 @@ export class UsersController {
   })
   @ApiOkResponse({
     description:
-      'El usuario ha sido desbloqueado y su contraseña ha sido restablecida exitosamente.',
+      'El usuario ha sido desbloqueado y su nueva contraseña temporal se entrega una única vez.',
+    type: CreateUserResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Solicitud incorrecta: ID con formato UUID inválido.',
     schema: {
       type: 'object',
       properties: {
-        status: { type: 'string', example: 'success' },
-        message: {
-          type: 'string',
-          example:
-            'Usuario desbloqueado y contraseña restablecida exitosamente',
-        },
-        data: {
-          type: 'object',
-          properties: {
-            id: {
-              type: 'string',
-              example: 'f8d3848b-d113-49cd-a5d6-8c4d5865dec9',
-            },
-            firstName: { type: 'string', example: 'Juan' },
-            lastName: { type: 'string', example: 'Pérez' },
-            email: { type: 'string', example: 'juan.perez@ecommerce.local' },
-            isActive: { type: 'boolean', example: true },
-            isBlocked: { type: 'boolean', example: false },
-            mustChangePassword: { type: 'boolean', example: true },
-            failedLoginAttempts: { type: 'integer', example: 0 },
-            lockedUntil: {
-              type: 'string',
-              format: 'date-time',
-              example: null,
-              nullable: true,
-            },
-            createdAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            updatedAt: {
-              type: 'string',
-              format: 'date-time',
-              example: '2026-07-22T21:29:03.000Z',
-            },
-            roles: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  id: {
-                    type: 'string',
-                    example: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
-                  },
-                  name: { type: 'string', example: 'CLIENTE' },
-                  description: {
-                    type: 'string',
-                    example: 'Cliente de la tienda',
-                  },
-                },
-              },
-            },
-          },
-        },
-        invitationSent: { type: 'boolean', example: true },
-        deliveryStatus: { type: 'string', example: 'SENT' },
+        statusCode: { type: 'integer', example: 400 },
+        message: { type: 'string', example: 'Validation failed (uuid is expected)' },
       },
     },
   })
@@ -1479,8 +1371,7 @@ export class UsersController {
     },
   })
   @ApiForbiddenResponse({
-    description:
-      'Acceso denegado: El usuario no cuenta con el permiso users:update requerido.',
+    description: 'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN.',
     schema: {
       type: 'object',
       properties: {
@@ -1492,7 +1383,7 @@ export class UsersController {
   })
   @ApiNotFoundResponse({
     description:
-      'No encontrado: El usuario especificado no existe en la base de datos.',
+      'No encontrado: El usuario especificado no existe o ha sido dado de baja.',
     schema: {
       type: 'object',
       properties: {
@@ -1502,12 +1393,26 @@ export class UsersController {
       },
     },
   })
+  @ApiConflictResponse({
+    description:
+      'Conflicto: La cuenta está inactiva (isActive = false) y no puede desbloquearse sin reactivación explícita.',
+    schema: {
+      type: 'object',
+      properties: {
+        statusCode: { type: 'integer', example: 409 },
+        message: {
+          type: 'string',
+          example: 'No se puede desbloquear una cuenta inactiva o dada de baja',
+        },
+      },
+    },
+  })
   @Patch(':id/unlock-and-reset-password')
   async unlockAndResetPassword(
     @Request() req: any,
     @Param('id', ParseUUIDPipe) id: string,
-  ) {
-    const { user, invitationSent } =
+  ): Promise<CreateUserResponseDto> {
+    const { user, temporaryPassword } =
       await this.usersService.unlockAndResetPassword(id, req.user);
     const serializedUser = plainToInstance(UserResponseDto, user, {
       excludeExtraneousValues: true,
@@ -1515,9 +1420,9 @@ export class UsersController {
     return {
       status: 'success',
       message:
-        'Usuario desbloqueado y enlace de restablecimiento enviado exitosamente por correo electrónico',
+        'Usuario desbloqueado y contraseña temporal generada exitosamente.',
       data: serializedUser,
-      invitationSent,
+      temporaryPassword,
     };
   }
 }

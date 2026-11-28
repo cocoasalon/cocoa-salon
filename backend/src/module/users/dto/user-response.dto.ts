@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Expose, Type } from 'class-transformer';
 
 export class RoleResponseDto {
@@ -60,4 +61,22 @@ export class UserResponseDto {
 
   @Expose()
   permissions?: string[];
+}
+
+export class CreateUserResponseDto {
+  @ApiProperty({ example: 'success' })
+  status!: string;
+
+  @ApiProperty({ example: 'Usuario creado exitosamente.' })
+  message!: string;
+
+  @ApiProperty({ type: () => UserResponseDto })
+  data!: UserResponseDto;
+
+  @ApiProperty({
+    description:
+      'Contraseña temporal generada una única vez para entrega segura al colaborador',
+    example: 'A1b2!C3d4#E5f6$G',
+  })
+  temporaryPassword!: string;
 }

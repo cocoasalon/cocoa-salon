@@ -42,6 +42,14 @@ describe('MustChangePasswordGuard', () => {
     expect(guard.canActivate(context)).toBe(true);
   });
 
+  it('debe permitir el acceso a /users/profile para redirección cuando mustChangePassword es true', () => {
+    const context = createMockContext(
+      { mustChangePassword: true },
+      '/api/v1/users/profile',
+    );
+    expect(guard.canActivate(context)).toBe(true);
+  });
+
   it('debe lanzar ForbiddenException (403) al intentar acceder a otra ruta con mustChangePassword en true', () => {
     const context = createMockContext(
       { mustChangePassword: true },

@@ -13,10 +13,12 @@ export class MustChangePasswordGuard implements CanActivate {
     const url: string = request.url || request.originalUrl || '';
 
     if (user && user.mustChangePassword) {
-      // Excepciones permitidas cuando mustChangePassword es true: /auth/change-password y /auth/logout
+      // Excepciones permitidas cuando mustChangePassword es true:
+      // /auth/change-password, /auth/logout y /users/profile (para redirección)
       if (
         url.includes('/auth/change-password') ||
-        url.includes('/auth/logout')
+        url.includes('/auth/logout') ||
+        url.includes('/users/profile')
       ) {
         return true;
       }
