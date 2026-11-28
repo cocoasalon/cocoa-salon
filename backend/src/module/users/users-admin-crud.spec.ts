@@ -10,7 +10,6 @@ import { Role } from '../roles/entities/role.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
-import { MailService } from '../mail/services/mail.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserResponseDto } from './dto/user-response.dto';
@@ -88,13 +87,6 @@ describe('Alta y Edición Administrativa de Integrantes (BE-EQP02-04)', () => {
           provide: RefreshTokenService,
           useValue: { revokeAllUserTokens: jest.fn().mockResolvedValue(undefined) },
         },
-        {
-          provide: MailService,
-          useValue: {
-            sendUserInvitationEmail: jest.fn().mockResolvedValue({ status: 'sent' }),
-            sendPasswordResetEmail: jest.fn().mockResolvedValue({ status: 'sent' }),
-          },
-        },
       ],
     }).compile();
 
@@ -148,6 +140,18 @@ describe('Alta y Edición Administrativa de Integrantes (BE-EQP02-04)', () => {
       expect(errors.length).toBeGreaterThan(0);
       const phoneError = errors.find((e) => e.property === 'phone');
       expect(phoneError).toBeDefined();
+    });
+
+    it('rechaza modulePermissions: null en UpdateUserDto', async () => {
+      const dto = plainToInstance(UpdateUserDto, {
+        modulePermissions: null,
+      });
+
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(
+        errors.find((e) => e.property === 'modulePermissions'),
+      ).toBeDefined();
     });
   });
 
@@ -318,11 +322,11 @@ describe('Alta y Edición Administrativa de Integrantes (BE-EQP02-04)', () => {
       mockRoleRepository.findBy.mockResolvedValue([{ id: 'role-emp-uuid', name: 'EMPLEADO' }]);
 
       await expect(
-        service.update('super-uuid-1', { roleIds: ['role-emp-uuid'] }, { roles: ['ADMIN'] }),
+        service.update('super-uuid-1', { roleIds: ['role-emp-uuid'] }, { roles: ['SUPERADMIN'] }),
       ).rejects.toThrow(ConflictException);
 
       await expect(
-        service.update('super-uuid-1', { isActive: false }, { roles: ['ADMIN'] }),
+        service.update('super-uuid-1', { isActive: false }, { roles: ['SUPERADMIN'] }),
       ).rejects.toThrow(ConflictException);
     });
   });

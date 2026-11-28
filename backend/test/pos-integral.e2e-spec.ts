@@ -139,6 +139,7 @@ describe('POS Module Integral Closure & Security (e2e)', () => {
         email: `cajero_${timestamp}@e2e.pos`,
         passwordHash: 'hash_test',
         isActive: true,
+        mustChangePassword: false,
         roles: [adminRole],
       }),
     );
@@ -152,6 +153,7 @@ describe('POS Module Integral Closure & Security (e2e)', () => {
         email: `vendedor_${timestamp}@e2e.pos`,
         passwordHash: 'hash_test',
         isActive: true,
+        mustChangePassword: false,
         roles: [],
       }),
     );
@@ -171,6 +173,7 @@ describe('POS Module Integral Closure & Security (e2e)', () => {
         email: `sinpermiso_${timestamp}@e2e.pos`,
         passwordHash: 'hash_test',
         isActive: true,
+        mustChangePassword: false,
         roles: [],
       }),
     );

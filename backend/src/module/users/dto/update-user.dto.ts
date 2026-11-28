@@ -1,6 +1,13 @@
 import { PartialType } from '@nestjs/swagger';
 import { CreateUserDto } from './create-user.dto';
-import { IsBoolean, IsOptional, IsArray, IsString, IsIn } from 'class-validator';
+import {
+  IsBoolean,
+  IsOptional,
+  IsArray,
+  IsString,
+  IsIn,
+  ValidateIf,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { VALID_MODULE_CODES } from '../enums/module-code.enum';
 
@@ -20,7 +27,7 @@ export class UpdateUserDto extends PartialType(CreateUserDto) {
     type: [String],
     enum: VALID_MODULE_CODES,
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray({ message: 'Los permisos de módulo deben ser un arreglo' })
   @IsString({
     each: true,

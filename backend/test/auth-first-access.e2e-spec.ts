@@ -111,6 +111,10 @@ describe('Auth First Access, MustChangePasswordGuard & Real RefreshToken Revocat
         [createdUserIds],
       );
       await dataSource.query(
+        'DELETE FROM "notifications" WHERE "user_id" = ANY($1)',
+        [createdUserIds],
+      );
+      await dataSource.query(
         'DELETE FROM "users" WHERE "id" = ANY($1)',
         [createdUserIds],
       );

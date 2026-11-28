@@ -45,9 +45,35 @@ import {
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiConflictResponse,
-  ApiUnprocessableEntityResponse,
   ApiOperation,
 } from '@nestjs/swagger';
+
+const buildSwaggerErrorSchema = (
+  code: string,
+  message: string,
+  withDetails = false,
+) => ({
+  type: 'object',
+  properties: {
+    success: { type: 'boolean', example: false },
+    error: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', example: code },
+        message: { type: 'string', example: message },
+        ...(withDetails
+          ? {
+              details: {
+                type: 'array',
+                example: [{ field: 'username', errors: ['username inválido'] }],
+              },
+            }
+          : {}),
+      },
+    },
+    timestamp: { type: 'string', format: 'date-time' },
+  },
+});
 
 @ApiTags('Users')
 @ApiBearerAuth()
@@ -68,73 +94,41 @@ export class UsersController {
   @Header('Pragma', 'no-cache')
   @ApiCreatedResponse({
     description:
-      'El usuario ha sido creado exitosamente. Entrega temporaryPassword una única vez.',
+      'Usuario creado exitosamente bajo envoltura ResponseInterceptor ({ success: true, data: CreateUserResponseDto }). Entrega body.data.temporaryPassword una única vez con Cache-Control: no-store.',
     type: CreateUserResponseDto,
   })
   @ApiUnauthorizedResponse({
     description: 'No autorizado: Token de acceso no válido o no enviado.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 401 },
-        message: { type: 'string', example: 'Unauthorized' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('UNAUTHORIZED', 'Unauthorized'),
   })
   @ApiForbiddenResponse({
     description:
       'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN y privilegios suficientes.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 403 },
-        message: { type: 'string', example: 'Forbidden resource' },
-        error: { type: 'string', example: 'Forbidden' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('FORBIDDEN', 'Forbidden resource'),
+  })
+  @ApiNotFoundResponse({
+    description: 'No encontrado: Alguno de los roles especificados no existe.',
+    schema: buildSwaggerErrorSchema(
+      'NOT_FOUND',
+      'Uno o más roles especificados no existen',
+    ),
   })
   @ApiConflictResponse({
     description:
       'Conflicto: El correo electrónico o nombre de usuario especificado ya se encuentra registrado.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 409 },
-        message: {
-          type: 'string',
-          example:
-            'El correo electrónico "colaborador.ejemplo@salon.local" ya se encuentra registrado',
-        },
-        error: { type: 'string', example: 'Conflict' },
-      },
-    },
-  })
-  @ApiUnprocessableEntityResponse({
-    description:
-      'Entidad no procesable: Datos de entrada inválidos (errores de validación del DTO).',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 422 },
-        message: {
-          type: 'array',
-          items: { type: 'string' },
-          example: ['email must be an email', 'firstName should not be empty'],
-        },
-        error: { type: 'string', example: 'Unprocessable Entity' },
-      },
-    },
+    schema: buildSwaggerErrorSchema(
+      'CONFLICT',
+      'El nombre de usuario o correo electrónico ya se encuentra registrado',
+    ),
   })
   @ApiBadRequestResponse({
     description:
-      'Solicitud incorrecta: Datos malformados, username inválido o código de módulo no reconocido.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 400 },
-        message: { type: 'string', example: 'Código de módulo inválido' },
-      },
-    },
+      'Solicitud incorrecta: Errores de validación DTO (ValidationPipe), username inválido o código de módulo no reconocido.',
+    schema: buildSwaggerErrorSchema(
+      'VALIDATION_ERROR',
+      'Los datos enviados no son válidos',
+      true,
+    ),
   })
   @ApiBody({
     type: CreateUserDto,
@@ -210,7 +204,7 @@ export class UsersController {
     required: false,
     type: String,
     description:
-      'Término de búsqueda parcial sobre first_name, last_name o email (case-insensitive)',
+      'Término de búsqueda parcial sobre first_name, last_name, email o username (case-insensitive)',
   })
   @ApiQuery({
     name: 'email',
@@ -827,45 +821,20 @@ export class UsersController {
   })
   @ApiConflictResponse({
     description:
-      'Conflicto: El correo electrónico ya se encuentra registrado por otro usuario, o la operación intenta desactivar/remover el rol SUPERADMIN del último administrador activo.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 409 },
-        message: {
-          type: 'string',
-          example:
-            'No se puede desactivar al último administrador SUPERADMIN activo',
-        },
-        error: { type: 'string', example: 'Conflict' },
-      },
-    },
-  })
-  @ApiUnprocessableEntityResponse({
-    description:
-      'Entidad no procesable: Formato de datos de entrada inválidos (errores de validación del DTO).',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 422 },
-        message: {
-          type: 'array',
-          items: { type: 'string' },
-          example: ['email must be an email'],
-        },
-        error: { type: 'string', example: 'Unprocessable Entity' },
-      },
-    },
+      'Conflicto: El correo electrónico o username ya se encuentra registrado por otro usuario, o la operación intenta desactivar/remover el rol SUPERADMIN del último administrador activo.',
+    schema: buildSwaggerErrorSchema(
+      'CONFLICT',
+      'No se puede desactivar al último administrador SUPERADMIN activo',
+    ),
   })
   @ApiBadRequestResponse({
-    description: 'Solicitud incorrecta: Datos malformados o parámetros de entrada no válidos.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 400 },
-        message: { type: 'string', example: 'Código de módulo inválido' },
-      },
-    },
+    description:
+      'Solicitud incorrecta: Datos malformados o errores de validación DTO (ValidationPipe).',
+    schema: buildSwaggerErrorSchema(
+      'VALIDATION_ERROR',
+      'Los datos enviados no son válidos',
+      true,
+    ),
   })
   @ApiBody({
     type: UpdateUserDto,
@@ -1003,34 +972,19 @@ export class UsersController {
   @ApiConflictResponse({
     description:
       'Conflicto: La operación violaría la regla del último SUPERADMIN activo, dejando al sistema sin administradores.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 409 },
-        message: {
-          type: 'string',
-          example:
-            'No se puede remover el rol de SUPERADMIN al único administrador activo',
-        },
-        error: { type: 'string', example: 'Conflict' },
-      },
-    },
+    schema: buildSwaggerErrorSchema(
+      'CONFLICT',
+      'No se puede remover el rol de SUPERADMIN al único administrador activo',
+    ),
   })
-  @ApiUnprocessableEntityResponse({
+  @ApiBadRequestResponse({
     description:
-      'Entidad no procesable: Formato de datos de entrada inválidos (errores de validación del DTO).',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 422 },
-        message: {
-          type: 'array',
-          items: { type: 'string' },
-          example: ['roleIds must be an array'],
-        },
-        error: { type: 'string', example: 'Unprocessable Entity' },
-      },
-    },
+      'Solicitud incorrecta: Datos malformados o errores de validación DTO (ValidationPipe).',
+    schema: buildSwaggerErrorSchema(
+      'VALIDATION_ERROR',
+      'Los datos enviados no son válidos',
+      true,
+    ),
   })
   @ApiBody({
     type: AssignRolesDto,
@@ -1155,41 +1109,24 @@ export class UsersController {
   })
   @ApiOkResponse({
     description:
-      'Contraseña temporal generada exitosamente. Se entrega una única vez sin almacenarla en texto plano.',
+      'Contraseña temporal generada exitosamente bajo envoltura ResponseInterceptor ({ success: true, data: CreateUserResponseDto }). Se entrega una única vez en body.data.temporaryPassword con Cache-Control: no-store.',
     type: CreateUserResponseDto,
   })
   @ApiBadRequestResponse({
     description: 'Solicitud incorrecta: ID con formato UUID inválido.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 400 },
-        message: { type: 'string', example: 'Validation failed (uuid is expected)' },
-      },
-    },
+    schema: buildSwaggerErrorSchema(
+      'BAD_REQUEST',
+      'Validation failed (uuid is expected)',
+    ),
   })
   @ApiForbiddenResponse({
     description: 'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 403 },
-        message: { type: 'string', example: 'Forbidden resource' },
-        error: { type: 'string', example: 'Forbidden' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('FORBIDDEN', 'Forbidden resource'),
   })
   @ApiNotFoundResponse({
     description:
       'No encontrado: El usuario especificado no existe o ha sido dado de baja.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 404 },
-        message: { type: 'string', example: 'Usuario no encontrado' },
-        error: { type: 'string', example: 'Not Found' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('NOT_FOUND', 'Usuario no encontrado'),
   })
   async generateTemporaryPassword(
     @Request() req: any,
@@ -1347,65 +1284,36 @@ export class UsersController {
   })
   @ApiOkResponse({
     description:
-      'El usuario ha sido desbloqueado y su nueva contraseña temporal se entrega una única vez.',
+      'El usuario ha sido desbloqueado y su nueva contraseña temporal se entrega una única vez en body.data.temporaryPassword bajo ResponseInterceptor con Cache-Control: no-store.',
     type: CreateUserResponseDto,
   })
   @ApiBadRequestResponse({
     description: 'Solicitud incorrecta: ID con formato UUID inválido.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 400 },
-        message: { type: 'string', example: 'Validation failed (uuid is expected)' },
-      },
-    },
+    schema: buildSwaggerErrorSchema(
+      'BAD_REQUEST',
+      'Validation failed (uuid is expected)',
+    ),
   })
   @ApiUnauthorizedResponse({
     description: 'No autorizado: Token de acceso no válido o no enviado.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 401 },
-        message: { type: 'string', example: 'Unauthorized' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('UNAUTHORIZED', 'Unauthorized'),
   })
   @ApiForbiddenResponse({
     description: 'Acceso denegado: Se requiere rol ADMIN o SUPERADMIN.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 403 },
-        message: { type: 'string', example: 'Forbidden resource' },
-        error: { type: 'string', example: 'Forbidden' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('FORBIDDEN', 'Forbidden resource'),
   })
   @ApiNotFoundResponse({
     description:
       'No encontrado: El usuario especificado no existe o ha sido dado de baja.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 404 },
-        message: { type: 'string', example: 'Usuario no encontrado' },
-        error: { type: 'string', example: 'Not Found' },
-      },
-    },
+    schema: buildSwaggerErrorSchema('NOT_FOUND', 'Usuario no encontrado'),
   })
   @ApiConflictResponse({
     description:
       'Conflicto: La cuenta está inactiva (isActive = false) y no puede desbloquearse sin reactivación explícita.',
-    schema: {
-      type: 'object',
-      properties: {
-        statusCode: { type: 'integer', example: 409 },
-        message: {
-          type: 'string',
-          example: 'No se puede desbloquear una cuenta inactiva o dada de baja',
-        },
-      },
-    },
+    schema: buildSwaggerErrorSchema(
+      'CONFLICT',
+      'No se puede desbloquear una cuenta inactiva o dada de baja',
+    ),
   })
   @Patch(':id/unlock-and-reset-password')
   async unlockAndResetPassword(

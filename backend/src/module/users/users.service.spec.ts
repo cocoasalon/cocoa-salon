@@ -9,27 +9,36 @@ import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { UserModulePermission } from './entities/user-module-permission.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
-import { MailService } from '../mail/services/mail.service';
 import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as bcrypt from 'bcrypt';
 import { PASSWORD_COMPLEXITY_REGEX } from '../auth/dto/change-password.dto';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { FindUsersQueryDto } from './dto/find-users-query.dto';
+import { AssignRolesDto } from './dto/assign-roles.dto';
+import { ReplaceUserModulePermissionsDto } from './dto/replace-user-module-permissions.dto';
 
 describe('UsersService', () => {
   let service: UsersService;
   let userRepository: Repository<User>;
   let roleRepository: Repository<Role>;
   let passwordResetTokenRepository: any;
-  let mailService: any;
 
   const mockQueryBuilder = {
     innerJoin: jest.fn().mockReturnThis(),
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
     withDeleted: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    skip: jest.fn().mockReturnThis(),
+    take: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
     getCount: jest.fn(),
     getOne: jest.fn(),
+    getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
   };
 
   const mockUserRepository = {
@@ -59,21 +68,6 @@ describe('UsersService', () => {
     find: jest.fn().mockResolvedValue([]),
     findBy: jest.fn().mockResolvedValue([]),
     delete: jest.fn().mockResolvedValue({ affected: 1 }),
-  };
-
-  const mockMailService = {
-    sendUserInvitationEmail: jest.fn().mockResolvedValue({
-      providerMessageId: 'resend_inv_123',
-      status: 'accepted',
-      acceptedAt: new Date(),
-      correlationId: 'corr-123',
-    }),
-    sendPasswordResetEmail: jest.fn().mockResolvedValue({
-      providerMessageId: 'resend_reset_123',
-      status: 'accepted',
-      acceptedAt: new Date(),
-      correlationId: 'corr-123',
-    }),
   };
 
   const mockRefreshTokenRepository = {
@@ -133,10 +127,6 @@ describe('UsersService', () => {
           provide: getRepositoryToken(RefreshToken),
           useValue: mockRefreshTokenRepository,
         },
-        {
-          provide: MailService,
-          useValue: mockMailService,
-        },
       ],
     }).compile();
 
@@ -146,7 +136,6 @@ describe('UsersService', () => {
     passwordResetTokenRepository = module.get(
       getRepositoryToken(PasswordResetToken),
     );
-    mailService = module.get<MailService>(MailService);
 
     jest.clearAllMocks();
   });
@@ -207,8 +196,7 @@ describe('UsersService', () => {
       );
       expect(isPasswordMatching).toBe(true);
 
-      // No debe invocar MailService ni generar tokens de invitación en create()
-      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
+      // No debe generar tokens de invitación en create()
       expect(mockPasswordResetTokenRepository.save).not.toHaveBeenCalled();
 
       // Verificar que Logger / auditoría USER_CREATED no contienen temporaryPassword ni passwordHash
@@ -386,7 +374,7 @@ describe('UsersService', () => {
           'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
           'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
         ],
-        modulePermissions: ['Dashboard'],
+        modulePermissions: ['Punto de Venta'],
       });
       const dupErrors = await validate(dupRoleDto);
       const props = dupErrors.map((e) => e.property);
@@ -556,11 +544,10 @@ describe('UsersService', () => {
         email: 'john@example.com',
       } as User;
 
-      mockUserRepository.findOne.mockImplementation(({ where }) => {
-        if (where.id === 'user-uuid') return Promise.resolve(mockUser);
-        if (where.email === 'duplicate@example.com')
-          return Promise.resolve({ id: 'other-uuid' } as User);
-        return Promise.resolve(null);
+      mockUserRepository.findOne.mockResolvedValue(mockUser);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValueOnce({
+        id: 'other-uuid',
+        email: 'duplicate@example.com',
       });
 
       await expect(
@@ -662,7 +649,193 @@ describe('UsersService', () => {
       expect(mockUserRepository.softRemove).toHaveBeenCalled();
       expect(mockRefreshTokenService.revokeAllUserTokens).toHaveBeenCalledWith(
         'user-uuid',
+        mockEntityManager,
       );
+    });
+  });
+
+  describe('Team CRUD endurecido (update, findAll, DTOs)', () => {
+    it('FindUsersQueryDto debe rechazar limit > 100 y normalizar search con trim', async () => {
+      const invalidDto = plainToInstance(FindUsersQueryDto, {
+        page: '1',
+        limit: '101',
+      });
+      const errors = await validate(invalidDto);
+      expect(errors.map((e) => e.property)).toContain('limit');
+
+      const validDto = plainToInstance(FindUsersQueryDto, {
+        limit: '100',
+        search: '  juan_perez  ',
+      });
+      expect(await validate(validDto)).toHaveLength(0);
+      expect(validDto.search).toBe('juan_perez');
+    });
+
+    it('UpdateUserDto debe rechazar campos sensibles y aceptar phone null/""', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      });
+
+      for (const forbidden of [
+        { password: 'Secret123!' },
+        { passwordHash: 'hash' },
+        { mustChangePassword: false },
+        { isBlocked: false },
+        { tokenVersion: 99 },
+      ]) {
+        await expect(
+          pipe.transform(forbidden, { type: 'body', metatype: UpdateUserDto }),
+        ).rejects.toThrow();
+      }
+
+      const cleanPhoneDto = await pipe.transform(
+        { phone: '   ', username: '  Nuevo.User_1  ' },
+        { type: 'body', metatype: UpdateUserDto },
+      );
+      expect(cleanPhoneDto.phone).toBeNull();
+      expect(cleanPhoneDto.username).toBe('nuevo.user_1');
+    });
+
+    it('update() debe actualizar username sin conflicto al repetir el propio y mapear 23505 a USERNAME_ALREADY_EXISTS', async () => {
+      const existing = {
+        id: 'user-upd-1',
+        firstName: 'Ana',
+        lastName: 'Lopez',
+        email: 'ana@salon.local',
+        username: 'ana.lopez',
+        isActive: true,
+        roles: [{ id: 'r1', name: 'EMPLEADO' }],
+        modulePermissions: [],
+      } as unknown as User;
+
+      mockUserRepository.findOne.mockResolvedValue(existing);
+      mockUserRepository.save.mockResolvedValue(existing);
+      mockQueryBuilder.getOne = jest.fn().mockResolvedValue(null);
+
+      await service.update('user-upd-1', {
+        username: 'ANA.LOPEZ',
+        phone: null,
+      });
+      expect(existing.phone).toBeNull();
+
+      mockUserRepository.save.mockRejectedValueOnce({
+        code: '23505',
+        constraint: 'UQ_users_username_lower',
+      });
+
+      await expect(
+        service.update('user-upd-1', { username: 'otro.user' }),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'USERNAME_ALREADY_EXISTS' }),
+      });
+    });
+
+    it('findAll() debe escapar comodines %/_ en search, usar EXISTS para roleId y ordenar por createdAt DESC, id DESC', async () => {
+      mockQueryBuilder.getManyAndCount.mockResolvedValue([[], 0]);
+
+      await service.findAll(1, 10, {
+        search: 'juan_50%\\',
+        roleId: 'a2b16384-c113-49cd-b5d6-8c4d5865dec1',
+      });
+
+      const whereCalls = mockQueryBuilder.andWhere.mock.calls;
+      const searchCall = whereCalls.find((c: any[]) =>
+        String(c[0]).includes('user.username'),
+      );
+      expect(searchCall).toBeDefined();
+      expect(searchCall![1].search).toBe('%juan\\_50\\%\\\\%');
+
+      const roleCall = whereCalls.find((c: any[]) =>
+        String(c[0]).includes('EXISTS'),
+      );
+      expect(roleCall).toBeDefined();
+
+      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith(
+        'user.createdAt',
+        'DESC',
+      );
+      expect(mockQueryBuilder.addOrderBy).toHaveBeenCalledWith(
+        'user.id',
+        'DESC',
+      );
+    });
+  });
+
+  describe('Jerarquía de autorización ADMIN vs SUPERADMIN, DTOs y no-op de sesiones', () => {
+    it('AssignRolesDto debe rechazar roleIds duplicados y ReplaceUserModulePermissionsDto debe normalizar y rechazar null', async () => {
+      const dupAssign = plainToInstance(AssignRolesDto, {
+        roleIds: [
+          'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
+          'b3b16384-c113-49cd-b5d6-8c4d5865dec2',
+        ],
+      });
+      const assignErrors = await validate(dupAssign);
+      expect(assignErrors.map((e) => e.property)).toContain('roleIds');
+
+      const nullMods = plainToInstance(ReplaceUserModulePermissionsDto, {
+        modulePermissions: null,
+      });
+      const modErrors = await validate(nullMods);
+      expect(modErrors.map((e) => e.property)).toContain('modulePermissions');
+    });
+
+    it('ADMIN debe recibir ForbiddenException (403) al intentar mutar, rotar clave o eliminar un SUPERADMIN', async () => {
+      const targetSuper = {
+        id: 'super-target-1',
+        isActive: true,
+        roles: [{ id: 'r-super', name: 'SUPERADMIN' }],
+        modulePermissions: [],
+      } as unknown as User;
+      const adminActor = { id: 'admin-actor-1', roles: ['ADMIN'] };
+
+      mockUserRepository.findOne.mockResolvedValue(targetSuper);
+
+      await expect(
+        service.update('super-target-1', { firstName: 'Hack' }, adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.remove('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.generateTemporaryPassword('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+      await expect(
+        service.unlockUser('super-target-1', adminActor),
+      ).rejects.toThrow(/SUPERADMIN/i);
+    });
+
+    it('PATCH no-op sin diferencias efectivas no debe incrementar tokenVersion ni revocar sesiones', async () => {
+      const existing = {
+        id: 'user-noop-1',
+        firstName: 'Ana',
+        lastName: 'Lopez',
+        email: 'ana@salon.local',
+        username: 'ana.lopez',
+        isActive: true,
+        tokenVersion: 5,
+        roles: [{ id: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2', name: 'EMPLEADO' }],
+        modulePermissions: [{ moduleCode: 'pos' }],
+      } as unknown as User;
+
+      mockUserRepository.findOne.mockResolvedValue(existing);
+      mockRoleRepository.findBy.mockResolvedValue([
+        { id: 'b3b16384-c113-49cd-b5d6-8c4d5865dec2', name: 'EMPLEADO' },
+      ]);
+      mockUserRepository.save.mockResolvedValue(existing);
+
+      await service.update(
+        'user-noop-1',
+        {
+          roleIds: ['b3b16384-c113-49cd-b5d6-8c4d5865dec2'],
+          modulePermissions: ['pos'],
+        },
+        { id: 'admin-1', roles: ['ADMIN'] },
+      );
+
+      expect(existing.tokenVersion).toBe(5);
+      expect(mockRefreshTokenService.revokeAllUserTokens).not.toHaveBeenCalled();
     });
   });
 
@@ -711,7 +884,6 @@ describe('UsersService', () => {
         { userId: 'user-uuid-inv', used: false },
         { used: true },
       );
-      expect(mockMailService.sendUserInvitationEmail).not.toHaveBeenCalled();
     });
 
     it('debe lanzar NotFoundException si el usuario a rotar no existe', async () => {
@@ -763,7 +935,6 @@ describe('UsersService', () => {
         { userId: 'locked-id', used: false },
         { used: true },
       );
-      expect(mockMailService.sendPasswordResetEmail).not.toHaveBeenCalled();
     });
 
     it('unlockUser debe limpiar bloqueo sin modificar passwordHash, mustChangePassword ni tokenVersion', async () => {

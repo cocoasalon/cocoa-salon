@@ -7,7 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, DataSource } from 'typeorm';
+import { Repository, In, DataSource, EntityManager } from 'typeorm';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { User } from './entities/user.entity';
@@ -62,6 +62,128 @@ export class UsersService {
     });
   }
 
+  private isActorSuperadmin(currentUser?: any): boolean {
+    if (!currentUser) return false;
+    const actorRoles: string[] = Array.isArray(currentUser.roles)
+      ? currentUser.roles.map((r: any) =>
+          typeof r === 'string' ? r : r?.name || '',
+        )
+      : currentUser.rol
+        ? [currentUser.rol]
+        : [];
+    return actorRoles.some((r) => r.trim().toUpperCase() === 'SUPERADMIN');
+  }
+
+  private assertCanMutateTargetUser(currentUser: any, targetUser: User): void {
+    if (!currentUser) return;
+    const targetIsSuperadmin = (targetUser.roles || []).some(
+      (r) =>
+        (typeof r === 'string' ? r : r?.name || '').trim().toUpperCase() ===
+        'SUPERADMIN',
+    );
+    if (targetIsSuperadmin && !this.isActorSuperadmin(currentUser)) {
+      throw new ForbiddenException(
+        'Operación denegada: Un administrador estándar no puede modificar, rotar credenciales ni eliminar cuentas SUPERADMIN.',
+      );
+    }
+  }
+
+  private assertCanAssignRoles(currentUser: any, roles: Role[]): void {
+    const hasPrivilegedRole = roles.some(
+      (r) => r.name === 'ADMIN' || r.name === 'SUPERADMIN',
+    );
+    if (hasPrivilegedRole && !this.isActorPrivileged(currentUser)) {
+      throw new ForbiddenException(
+        'Operación denegada: No posees privilegios para asignar roles administrativos.',
+      );
+    }
+    const hasSuperadminRole = roles.some((r) => r.name === 'SUPERADMIN');
+    if (
+      currentUser &&
+      hasSuperadminRole &&
+      !this.isActorSuperadmin(currentUser)
+    ) {
+      throw new ForbiddenException(
+        'Operación denegada: Solo un SUPERADMIN puede asignar el rol SUPERADMIN.',
+      );
+    }
+  }
+
+  private async assertNotLastActiveSuperadminLocked(
+    manager: EntityManager,
+    targetUserId: string,
+  ): Promise<boolean> {
+    if (typeof manager.query === 'function') {
+      await manager.query('SELECT pg_advisory_xact_lock(904904)');
+    }
+    return this.isLastActiveSuperadmin(targetUserId);
+  }
+
+  private async syncUserModulePermissionsInTransaction(
+    manager: EntityManager,
+    userId: string,
+    existingCodesRaw: string[],
+    requestedCodesRaw: string[],
+  ): Promise<{
+    added: string[];
+    removed: string[];
+    after: string[];
+    hasChanges: boolean;
+  }> {
+    const targetCodesSet = new Set<ModuleCode>();
+    for (const rawCode of requestedCodesRaw) {
+      const normalized = normalizeModuleCode(rawCode);
+      if (!normalized) {
+        throw new BadRequestException(
+          `El código de módulo '${rawCode}' no pertenece al catálogo canónico admitido`,
+        );
+      }
+      targetCodesSet.add(normalized);
+    }
+
+    const beforeSet = new Set<string>(
+      existingCodesRaw
+        .map((c) => normalizeModuleCode(c))
+        .filter((c): c is ModuleCode => Boolean(c)),
+    );
+    const before = Array.from(beforeSet).sort();
+    const after = Array.from(targetCodesSet).sort();
+
+    const added = after.filter((code) => !beforeSet.has(code));
+    const removed = before.filter((code) => !targetCodesSet.has(code as ModuleCode));
+    const hasChanges = added.length > 0 || removed.length > 0;
+
+    if (removed.length > 0) {
+      const deleteCriteria = {
+        userId,
+        moduleCode: In(removed as ModuleCode[]),
+      };
+      if (typeof manager.delete === 'function') {
+        await manager.delete(UserModulePermission, deleteCriteria);
+      } else {
+        await manager
+          .getRepository(UserModulePermission)
+          .delete(deleteCriteria);
+      }
+    }
+
+    if (added.length > 0) {
+      const entitiesToInsert = added.map((code) => ({
+        userId,
+        moduleCode: code as ModuleCode,
+      }));
+      await manager
+        .createQueryBuilder()
+        .insert()
+        .into(UserModulePermission)
+        .values(entitiesToInsert)
+        .orIgnore()
+        .execute();
+    }
+
+    return { added, removed, after, hasChanges };
+  }
+
   generateSecureTemporaryPassword(length: number = 16): string {
     const uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const lowercase = 'abcdefghijklmnopqrstuvwxyz';
@@ -94,6 +216,7 @@ export class UsersService {
   private async findUserByEmailLiteral(
     repo: Repository<User>,
     normalizedEmail: string,
+    excludeUserId?: string,
   ): Promise<User | null> {
     if (typeof repo.createQueryBuilder === 'function') {
       const qb = repo.createQueryBuilder('user');
@@ -103,17 +226,24 @@ export class UsersService {
         typeof qb.where === 'function' &&
         typeof qb.getOne === 'function'
       ) {
-        return qb
-          .withDeleted()
-          .where('LOWER(user.email) = :email', { email: normalizedEmail })
-          .getOne();
+        qb.withDeleted().where('LOWER(user.email) = :email', {
+          email: normalizedEmail,
+        });
+        if (excludeUserId && typeof qb.andWhere === 'function') {
+          qb.andWhere('user.id != :excludeUserId', { excludeUserId });
+        }
+        return qb.getOne();
       }
     }
     if (typeof repo.findOne === 'function') {
-      return repo.findOne({
+      const found = await repo.findOne({
         where: { email: normalizedEmail },
         withDeleted: true,
       });
+      if (found && excludeUserId && found.id === excludeUserId) {
+        return null;
+      }
+      return found;
     }
     return null;
   }
@@ -121,6 +251,7 @@ export class UsersService {
   private async findUserByUsernameLiteral(
     repo: Repository<User>,
     normalizedUsername: string,
+    excludeUserId?: string,
   ): Promise<User | null> {
     if (typeof repo.createQueryBuilder === 'function') {
       const qb = repo.createQueryBuilder('user');
@@ -130,19 +261,24 @@ export class UsersService {
         typeof qb.where === 'function' &&
         typeof qb.getOne === 'function'
       ) {
-        return qb
-          .withDeleted()
-          .where('LOWER(user.username) = :username', {
-            username: normalizedUsername,
-          })
-          .getOne();
+        qb.withDeleted().where('LOWER(user.username) = :username', {
+          username: normalizedUsername,
+        });
+        if (excludeUserId && typeof qb.andWhere === 'function') {
+          qb.andWhere('user.id != :excludeUserId', { excludeUserId });
+        }
+        return qb.getOne();
       }
     }
     if (typeof repo.findOne === 'function') {
-      return repo.findOne({
+      const found = await repo.findOne({
         where: { username: normalizedUsername },
         withDeleted: true,
       });
+      if (found && excludeUserId && found.id === excludeUserId) {
+        return null;
+      }
+      return found;
     }
     return null;
   }
@@ -372,24 +508,33 @@ export class UsersService {
       roleId?: string;
     },
   ) {
-    const skip = (page - 1) * limit;
+    const safePage = Math.max(1, page || 1);
+    const safeLimit = Math.min(100, Math.max(1, limit || 10));
+    const skip = (safePage - 1) * safeLimit;
+    const escapeLike = (val: string) => val.replace(/[\\%_]/g, '\\$&');
+
     const queryBuilder = this.userRepository
       .createQueryBuilder('user')
       .leftJoinAndSelect('user.roles', 'role')
       .leftJoinAndSelect('user.modulePermissions', 'modulePermission');
 
     if (filters) {
-      if (filters.search) {
+      const trimmedSearch =
+        typeof filters.search === 'string' ? filters.search.trim() : '';
+      if (trimmedSearch.length > 0) {
         queryBuilder.andWhere(
-          '(LOWER(user.firstName) LIKE LOWER(:search) OR LOWER(user.lastName) LIKE LOWER(:search) OR LOWER(user.email) LIKE LOWER(:search))',
-          { search: `%${filters.search}%` },
+          `(LOWER(user.username) LIKE LOWER(:search) ESCAPE '\\' OR LOWER(user.firstName) LIKE LOWER(:search) ESCAPE '\\' OR LOWER(user.lastName) LIKE LOWER(:search) ESCAPE '\\' OR LOWER(CONCAT(user.firstName, ' ', user.lastName)) LIKE LOWER(:search) ESCAPE '\\' OR LOWER(user.email) LIKE LOWER(:search) ESCAPE '\\')`,
+          { search: `%${escapeLike(trimmedSearch)}%` },
         );
       }
 
-      if (filters.email) {
-        queryBuilder.andWhere('LOWER(user.email) LIKE LOWER(:email)', {
-          email: `%${filters.email}%`,
-        });
+      const trimmedEmail =
+        typeof filters.email === 'string' ? filters.email.trim() : '';
+      if (trimmedEmail.length > 0) {
+        queryBuilder.andWhere(
+          `LOWER(user.email) LIKE LOWER(:email) ESCAPE '\\'`,
+          { email: `%${escapeLike(trimmedEmail)}%` },
+        );
       }
 
       if (filters.isActive !== undefined) {
@@ -399,16 +544,23 @@ export class UsersService {
       }
 
       if (filters.roleId) {
-        queryBuilder.andWhere('role.id = :roleId', {
-          roleId: filters.roleId,
-        });
+        queryBuilder.andWhere(
+          'EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = user.id AND ur.role_id = :roleId)',
+          { roleId: filters.roleId },
+        );
       }
     }
 
-    queryBuilder.skip(skip).take(limit).orderBy('user.createdAt', 'DESC');
+    queryBuilder
+      .skip(skip)
+      .take(safeLimit)
+      .orderBy('user.createdAt', 'DESC');
+    if (typeof queryBuilder.addOrderBy === 'function') {
+      queryBuilder.addOrderBy('user.id', 'DESC');
+    }
 
     const [users, total] = await queryBuilder.getManyAndCount();
-    const totalPages = Math.ceil(total / limit);
+    const totalPages = Math.ceil(total / safeLimit);
 
     const serializedUsers = users.map((u) => {
       const { passwordHash: _, ...rest } = u;
@@ -423,8 +575,8 @@ export class UsersService {
       users: serializedUsers,
       meta: {
         total,
-        page,
-        limit,
+        page: safePage,
+        limit: safeLimit,
         totalPages,
       },
     };
@@ -505,6 +657,8 @@ export class UsersService {
         throw new NotFoundException(`Usuario con ID ${userId} no encontrado`);
       }
 
+      this.assertCanMutateTargetUser(currentUser, user);
+
       const roles = await roleRepo.findBy({ id: In(assignRolesDto.roleIds) });
       if (roles.length !== assignRolesDto.roleIds.length) {
         throw new NotFoundException(
@@ -512,17 +666,13 @@ export class UsersService {
         );
       }
 
-      const isAssigningPrivileged = roles.some(
-        (r) => r.name === 'ADMIN' || r.name === 'SUPERADMIN',
-      );
-      if (isAssigningPrivileged && !this.isActorPrivileged(currentUser)) {
-        throw new ForbiddenException(
-          'Operación denegada: No posees privilegios para asignar roles administrativos.',
-        );
-      }
+      this.assertCanAssignRoles(currentUser, roles);
 
-      // Regla de seguridad: protección de no degradar al único SUPERADMIN activo
-      const isLastSuper = await this.isLastActiveSuperadmin(userId);
+      // Regla de seguridad serializada: protección de no degradar al único SUPERADMIN activo
+      const isLastSuper = await this.assertNotLastActiveSuperadminLocked(
+        manager,
+        userId,
+      );
       if (isLastSuper) {
         const containsSuperAdmin = roles.some(
           (role) => role.name === 'SUPERADMIN',
@@ -534,8 +684,17 @@ export class UsersService {
         }
       }
 
+      const prevRoleIds = new Set((user.roles || []).map((r) => r.id));
+      const nextRoleIds = new Set(roles.map((r) => r.id));
+      const rolesChanged =
+        prevRoleIds.size !== nextRoleIds.size ||
+        Array.from(nextRoleIds).some((id) => !prevRoleIds.has(id));
+
       user.roles = roles;
-      user.tokenVersion = (user.tokenVersion || 0) + 1;
+      if (rolesChanged) {
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        await this.refreshTokenService.revokeAllUserTokens(userId, manager);
+      }
       await userRepo.save(user);
 
       this.logger.log(
@@ -567,32 +726,94 @@ export class UsersService {
         throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
       }
 
-      if (
-        updateUserDto.email &&
-        updateUserDto.email.trim().toLowerCase() !== user.email.toLowerCase()
-      ) {
-        const normalizedEmail = updateUserDto.email.trim().toLowerCase();
-        const existingUser = await userRepo.findOne({
-          where: { email: normalizedEmail },
-        });
-        if (existingUser) {
-          throw new ConflictException(
-            'El correo electrónico ya está registrado',
+      this.assertCanMutateTargetUser(currentUser, user);
+
+      if (updateUserDto.email !== undefined) {
+        if (typeof updateUserDto.email !== 'string') {
+          throw new BadRequestException(
+            'El correo electrónico debe ser una cadena de texto',
           );
         }
-        user.email = normalizedEmail;
+        const normalizedEmail = updateUserDto.email.trim().toLowerCase();
+        if (normalizedEmail !== user.email.toLowerCase()) {
+          const existingUser = await this.findUserByEmailLiteral(
+            userRepo,
+            normalizedEmail,
+            id,
+          );
+          if (existingUser) {
+            throw new ConflictException({
+              code: 'EMAIL_ALREADY_EXISTS',
+              message: existingUser.deletedAt
+                ? 'El correo electrónico pertenece a una cuenta dada de baja y no puede reutilizarse'
+                : 'El correo electrónico ya está registrado',
+            });
+          }
+          user.email = normalizedEmail;
+        }
+      }
+
+      if (updateUserDto.username !== undefined) {
+        if (typeof updateUserDto.username !== 'string') {
+          throw new BadRequestException(
+            'El nombre de usuario debe ser una cadena de texto',
+          );
+        }
+        const normalizedUsername = normalizeUsername(updateUserDto.username);
+        if (!isValidUsername(normalizedUsername)) {
+          throw new BadRequestException(
+            'El nombre de usuario debe tener entre 3 y 50 caracteres y contener solo letras minúsculas, números, punto, guion o guion bajo',
+          );
+        }
+        if (normalizedUsername !== (user.username || '').toLowerCase()) {
+          const existingUsername = await this.findUserByUsernameLiteral(
+            userRepo,
+            normalizedUsername,
+            id,
+          );
+          if (existingUsername) {
+            throw new ConflictException({
+              code: 'USERNAME_ALREADY_EXISTS',
+              message: existingUsername.deletedAt
+                ? `El nombre de usuario "${normalizedUsername}" pertenece a una cuenta dada de baja y no puede reutilizarse`
+                : `El nombre de usuario "${normalizedUsername}" ya se encuentra registrado`,
+            });
+          }
+          user.username = normalizedUsername;
+        }
       }
 
       if (updateUserDto.firstName !== undefined) {
-        user.firstName = updateUserDto.firstName.trim();
+        if (typeof updateUserDto.firstName !== 'string') {
+          throw new BadRequestException(
+            'El nombre debe ser una cadena de texto',
+          );
+        }
+        const trimmedFirst = updateUserDto.firstName.trim();
+        if (!trimmedFirst) {
+          throw new BadRequestException('El nombre es obligatorio');
+        }
+        user.firstName = trimmedFirst;
       }
 
       if (updateUserDto.lastName !== undefined) {
-        user.lastName = updateUserDto.lastName.trim();
+        if (typeof updateUserDto.lastName !== 'string') {
+          throw new BadRequestException(
+            'El apellido debe ser una cadena de texto',
+          );
+        }
+        const trimmedLast = updateUserDto.lastName.trim();
+        if (!trimmedLast) {
+          throw new BadRequestException('El apellido es obligatorio');
+        }
+        user.lastName = trimmedLast;
       }
 
       if (updateUserDto.phone !== undefined) {
-        user.phone = updateUserDto.phone ? updateUserDto.phone.trim() : null;
+        user.phone =
+          typeof updateUserDto.phone === 'string'
+            ? updateUserDto.phone.trim() || null
+            : null;
       }
 
       if (
@@ -600,14 +821,17 @@ export class UsersService {
         updateUserDto.isActive !== user.isActive
       ) {
         if (updateUserDto.isActive === false) {
-          const isLastSuper = await this.isLastActiveSuperadmin(id);
+          const isLastSuper = await this.assertNotLastActiveSuperadminLocked(
+            manager,
+            id,
+          );
           if (isLastSuper) {
             throw new ConflictException(
               'Operación rechazada: No se puede desactivar al último administrador activo en el sistema.',
             );
           }
           user.tokenVersion = (user.tokenVersion || 0) + 1;
-          await this.refreshTokenService.revokeAllUserTokens(id);
+          await this.refreshTokenService.revokeAllUserTokens(id, manager);
         }
         user.isActive = updateUserDto.isActive;
       }
@@ -624,16 +848,12 @@ export class UsersService {
           );
         }
 
-        const isAssigningPrivileged = roles.some(
-          (r) => r.name === 'ADMIN' || r.name === 'SUPERADMIN',
-        );
-        if (isAssigningPrivileged && !this.isActorPrivileged(currentUser)) {
-          throw new ForbiddenException(
-            'Operación denegada: No posees privilegios para asignar roles administrativos.',
-          );
-        }
+        this.assertCanAssignRoles(currentUser, roles);
 
-        const isLastSuper = await this.isLastActiveSuperadmin(id);
+        const isLastSuper = await this.assertNotLastActiveSuperadminLocked(
+          manager,
+          id,
+        );
         if (isLastSuper) {
           const containsSuperAdmin = roles.some(
             (role) => role.name === 'SUPERADMIN',
@@ -645,67 +865,51 @@ export class UsersService {
           }
         }
 
-        rolesChanged = true;
+        const prevRoleIds = new Set((user.roles || []).map((r) => r.id));
+        const nextRoleIds = new Set(roles.map((r) => r.id));
+        rolesChanged =
+          prevRoleIds.size !== nextRoleIds.size ||
+          Array.from(nextRoleIds).some((rid) => !prevRoleIds.has(rid));
+
         newRolesNames = roles.map((r) => r.name);
-        user.roles = roles;
-        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        if (rolesChanged) {
+          user.roles = roles;
+          user.tokenVersion = (user.tokenVersion || 0) + 1;
+          await this.refreshTokenService.revokeAllUserTokens(id, manager);
+        }
       }
 
-      // Semántica PATCH: undefined conserva permisos previos; [] revoca todos; [...] reemplaza atómicamente
+      // Semántica PATCH: undefined conserva permisos previos; [] revoca todos; [...] reemplaza atómicamente vía helper común
       let addedPermissions: string[] = [];
       let removedPermissions: string[] = [];
       if (updateUserDto.modulePermissions !== undefined) {
         const existingPermissions = (user.modulePermissions || []).map(
           (p) => p.moduleCode,
         );
-
-        const targetCodesSet = new Set<ModuleCode>();
-        for (const code of updateUserDto.modulePermissions) {
-          const normalized = normalizeModuleCode(code);
-          if (!normalized) {
-            throw new BadRequestException(
-              `Código de módulo inválido: ${code}`,
-            );
-          }
-          targetCodesSet.add(normalized);
-        }
-        const targetCodes = Array.from(targetCodesSet);
-
-        addedPermissions = targetCodes.filter(
-          (c) => !existingPermissions.includes(c),
+        const syncResult = await this.syncUserModulePermissionsInTransaction(
+          manager,
+          id,
+          existingPermissions,
+          updateUserDto.modulePermissions,
         );
-        removedPermissions = existingPermissions.filter(
-          (c) => !targetCodes.includes(c),
-        );
+        addedPermissions = syncResult.added;
+        removedPermissions = syncResult.removed;
 
-        if (addedPermissions.length > 0 || removedPermissions.length > 0) {
+        if (syncResult.hasChanges) {
           user.tokenVersion = (user.tokenVersion || 0) + 1;
-
-          if (removedPermissions.length > 0) {
-            await umpRepo.delete({
-              userId: id,
-              moduleCode: In(removedPermissions as any),
-            });
-          }
-
-          if (addedPermissions.length > 0) {
-            const entitiesToInsert = addedPermissions.map((code) => ({
-              userId: id,
-              moduleCode: code as ModuleCode,
-            }));
-            await manager
-              .createQueryBuilder()
-              .insert()
-              .into(UserModulePermission)
-              .values(entitiesToInsert)
-              .orIgnore()
-              .execute();
-          }
+          await this.refreshTokenService.revokeAllUserTokens(id, manager);
         }
       }
 
       delete (user as any).modulePermissions;
-      await userRepo.save(user);
+      try {
+        await userRepo.save(user);
+      } catch (dbError: any) {
+        if (dbError?.code === '23505') {
+          throw this.mapUniqueViolationError(dbError, user.username);
+        }
+        throw dbError;
+      }
 
       this.logger.log(
         JSON.stringify({
@@ -750,12 +954,20 @@ export class UsersService {
     const removedUser = await this.dataSource.transaction(async (manager) => {
       const userRepo = manager.getRepository(User);
 
-      const user = await userRepo.findOne({ where: { id } });
+      const user = await userRepo.findOne({
+        where: { id },
+        relations: ['roles'],
+      });
       if (!user) {
         throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
       }
 
-      const isLastSuper = await this.isLastActiveSuperadmin(id);
+      this.assertCanMutateTargetUser(currentUser, user);
+
+      const isLastSuper = await this.assertNotLastActiveSuperadminLocked(
+        manager,
+        id,
+      );
       if (isLastSuper) {
         throw new ConflictException(
           'Operación rechazada: No se puede eliminar o desactivar al último administrador activo en el sistema.',
@@ -765,10 +977,10 @@ export class UsersService {
       user.isActive = false;
       user.tokenVersion = (user.tokenVersion || 0) + 1;
       await userRepo.save(user);
-      return userRepo.softRemove(user);
+      const removed = await userRepo.softRemove(user);
+      await this.refreshTokenService.revokeAllUserTokens(id, manager);
+      return removed;
     });
-
-    await this.refreshTokenService.revokeAllUserTokens(id);
 
     this.logger.log(
       JSON.stringify({
@@ -803,6 +1015,17 @@ export class UsersService {
       if (!user) {
         throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
       }
+
+      const userWithRolesForAuthz = await userRepo.findOne({
+        where: { id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+      user.roles = userWithRolesForAuthz?.roles || [];
+
+      this.assertCanMutateTargetUser(currentUser, user);
+
+      this.assertCanMutateTargetUser(currentUser, user);
 
       if (options.requireActive && !user.isActive) {
         throw new ConflictException({
@@ -894,6 +1117,17 @@ export class UsersService {
       if (!user) {
         throw new NotFoundException(`Usuario con ID ${id} no encontrado`);
       }
+
+      const userWithRolesForAuthz = await userRepo.findOne({
+        where: { id },
+        relations: ['roles'],
+        withDeleted: false,
+      });
+      user.roles = userWithRolesForAuthz?.roles || [];
+
+      this.assertCanMutateTargetUser(currentUser, user);
+
+      this.assertCanMutateTargetUser(currentUser, user);
 
       if (!user.isActive) {
         throw new ConflictException({
@@ -1052,6 +1286,7 @@ export class UsersService {
       });
 
       user.roles = userRelations?.roles || [];
+      this.assertCanMutateTargetUser(currentUser, user);
       const currentPermissions = userRelations?.modulePermissions || [];
 
       if (this.isActorPrivileged(user)) {
@@ -1060,53 +1295,20 @@ export class UsersService {
         );
       }
 
-      const existingCodes = currentPermissions
-        .map((mp) => normalizeModuleCode(mp.moduleCode))
-        .filter((c): c is ModuleCode => Boolean(c));
-      const beforeSet = new Set<string>(existingCodes);
-
-      const afterCodes = Array.from(
-        new Set(
-          (dto.modulePermissions || [])
-            .map((c) => normalizeModuleCode(c))
-            .filter((c): c is ModuleCode => Boolean(c)),
-        ),
-      );
-      const afterSet = new Set<string>(afterCodes);
-
-      const before = Array.from(beforeSet).sort();
-      const after = Array.from(afterSet).sort();
-
-      const added = after.filter((code) => !beforeSet.has(code));
-      const removed = before.filter((code) => !afterSet.has(code));
-      const hasChanges = added.length > 0 || removed.length > 0;
-
-      // Operaciones directas sobre UserModulePermission y update escalar sobre User para evitar que TypeORM sincronice OneToMany ejecutando SET user_id = NULL
-      if (removed.length > 0) {
-        await manager.delete(UserModulePermission, {
-          userId: user.id,
-          moduleCode: In(removed as ModuleCode[]),
-        });
-      }
-
-      if (added.length > 0) {
-        const entitiesToInsert = added.map((code) => ({
-          userId: user.id,
-          moduleCode: code as ModuleCode,
-        }));
-        await manager
-          .createQueryBuilder()
-          .insert()
-          .into(UserModulePermission)
-          .values(entitiesToInsert)
-          .orIgnore()
-          .execute();
-      }
+      const { added, removed, after, hasChanges } =
+        await this.syncUserModulePermissionsInTransaction(
+          manager,
+          user.id,
+          currentPermissions.map((mp) => mp.moduleCode),
+          dto.modulePermissions || [],
+        );
+      const afterSet = new Set<string>(after);
 
       if (hasChanges) {
         const nextTokenVersion = (user.tokenVersion || 0) + 1;
         user.tokenVersion = nextTokenVersion;
         await manager.update(User, { id: user.id }, { tokenVersion: nextTokenVersion });
+        await this.refreshTokenService.revokeAllUserTokens(user.id, manager);
       }
 
       this.logger.log(

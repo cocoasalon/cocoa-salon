@@ -91,10 +91,10 @@ export class PermissionsGuard implements CanActivate {
     let userPermissions: string[] = user.permissions || [];
     let userModules: string[] = user.modulePermissions || [];
 
-    // Fallback de compatibilidad si el usuario en request no contiene permisos precargados
+    // Fallback de compatibilidad solo si el usuario en request no tiene permisos/módulos inicializados
     if (
-      userPermissions.length === 0 &&
-      userModules.length === 0 &&
+      !Array.isArray(user.permissions) &&
+      !Array.isArray(user.modulePermissions) &&
       this.usersService
     ) {
       const userDetail = await this.usersService.findOne(user.userId || user.id);
