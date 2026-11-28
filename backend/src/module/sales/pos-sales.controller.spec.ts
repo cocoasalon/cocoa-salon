@@ -158,7 +158,8 @@ describe('PosSalesController', () => {
       );
     });
 
-    it('debe aceptar encabezado alternativo x-idempotency-key', async () => {
+    it('debe aceptar encabezado alternativo x-idempotency-key con UUIDv4 válido', async () => {
+      const validKey = 'a0000000-0000-4000-8000-000000000001';
       const dto: PosCheckoutDto = {
         paymentMethod: PosPaymentMethod.CASH,
         amountReceived: 50.0,
@@ -172,14 +173,57 @@ describe('PosSalesController', () => {
       };
 
       const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
-      await controller.checkout(dto, undefined, 'alt-idempotency-uuid', mockUser);
+      await controller.checkout(dto, undefined, validKey, mockUser);
 
       expect(service.processCheckout).toHaveBeenCalledWith(
         dto,
         'user-uuid-1',
         ['pos:checkout'],
-        'alt-idempotency-uuid',
+        validKey,
       );
+    });
+
+    it('debe rechazar encabezados Idempotency-Key y X-Idempotency-Key contradictorios', async () => {
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await expect(
+        controller.checkout(
+          dto,
+          'a0000000-0000-4000-8000-000000000001',
+          'b0000000-0000-4000-8000-000000000002',
+          mockUser,
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('debe rechazar encabezado de idempotencia si no es un UUIDv4 válido', async () => {
+      const dto: PosCheckoutDto = {
+        paymentMethod: PosPaymentMethod.CASH,
+        amountReceived: 50.0,
+        items: [
+          {
+            itemType: PosItemType.SERVICE,
+            serviceId: 'serv-uuid-1',
+            quantity: 1,
+          },
+        ],
+      };
+
+      const mockUser = { id: 'user-uuid-1', permissions: ['pos:checkout'] };
+      await expect(
+        controller.checkout(dto, 'not-a-valid-uuid-v4', undefined, mockUser),
+      ).rejects.toThrow();
     });
 
     it('debe procesar pagos con tarjeta (CARD) retornando amountReceived null y change 0', async () => {

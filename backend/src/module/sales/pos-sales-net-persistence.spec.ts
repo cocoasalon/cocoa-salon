@@ -230,7 +230,7 @@ describe('PosSalesService - Net Amount Persistence, Neutral Schema & Transient C
         ],
       };
 
-      const idempotencyKey = 'idemp-uuid-12345';
+      const idempotencyKey = 'b0000000-0000-4000-8000-000000000001';
       const result = await service.processCheckout(dto, 'user-1', ['pos:checkout'], idempotencyKey);
 
       // El llamador inmediato recibe el cálculo transitorio

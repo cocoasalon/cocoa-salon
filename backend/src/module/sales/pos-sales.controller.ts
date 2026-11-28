@@ -4,6 +4,7 @@ import {
   Body,
   Headers,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -136,7 +137,30 @@ export class PosSalesController {
     @Headers('x-idempotency-key') xIdempotencyKeyHeader: string | undefined,
     @CurrentUser() user: any,
   ): Promise<SingleResponse<PosCheckoutResponseDto>> {
-    const idempotencyKey = idempotencyKeyHeader || xIdempotencyKeyHeader;
+    if (
+      idempotencyKeyHeader &&
+      xIdempotencyKeyHeader &&
+      idempotencyKeyHeader.trim() !== xIdempotencyKeyHeader.trim()
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_IDEMPOTENCY_HEADERS',
+        message: 'Los encabezados Idempotency-Key y X-Idempotency-Key no coinciden',
+      });
+    }
+
+    const rawKey = (idempotencyKeyHeader || xIdempotencyKeyHeader)?.trim();
+    if (rawKey) {
+      const UUIDV4_REGEX =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (!UUIDV4_REGEX.test(rawKey)) {
+        throw new BadRequestException({
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          message: 'El encabezado Idempotency-Key debe ser un UUID v4 válido',
+        });
+      }
+    }
+
+    const idempotencyKey = rawKey;
     const userId = user?.id ?? user?.userId ?? undefined;
     const userRoles = user?.roles || (user?.rol ? [user.rol] : []);
     const isAdmin = userRoles.some(

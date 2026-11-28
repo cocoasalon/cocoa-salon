@@ -353,7 +353,7 @@ describe('POS Module Integral Closure & Security (e2e)', () => {
     });
 
     it('debe retornar la respuesta cacheada en repetición de Idempotency-Key sin duplicar ventas ni movimientos', async () => {
-      const idempotencyKey = '123e4567-e89b-12d3-a456-426614174099';
+      const idempotencyKey = '123e4567-e89b-42d3-a456-426614174099';
       const checkoutPayload = {
         paymentMethod: PosPaymentMethod.CASH,
         amountReceived: 100.0,

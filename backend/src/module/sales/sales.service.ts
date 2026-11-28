@@ -125,33 +125,56 @@ export class PosSalesService {
       authCode,
     } = dto;
 
-    const requestHash = createHash('sha256')
-      .update(JSON.stringify(dto))
-      .digest('hex');
+    let cleanKey: string | null = null;
+    if (idempotencyKey !== undefined && idempotencyKey !== null) {
+      cleanKey = idempotencyKey.trim();
+      if (!cleanKey) {
+        throw new BadRequestException({
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          message: 'La clave de idempotencia no puede estar vacía',
+        });
+      }
+      const UUIDV4_REGEX =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (!UUIDV4_REGEX.test(cleanKey)) {
+        throw new BadRequestException({
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          message: 'La clave de idempotencia debe ser un UUID v4 válido',
+        });
+      }
+    }
 
-    if (idempotencyKey?.trim()) {
-      const cleanKey = idempotencyKey.trim();
+    const requestHash = this.generateRequestHash(dto, userId);
+
+    if (cleanKey) {
       const existing = await this.dataSource.manager.findOne(CheckoutIdempotency, {
         where: { key: cleanKey },
       });
 
       if (existing) {
-        if (existing.requestHash !== requestHash) {
-          throw new ConflictException({
-            code: 'IDEMPOTENCY_CONFLICT',
-            message: 'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
-          });
-        }
+        const isExpired = new Date(existing.expiresAt) <= new Date();
+        if (isExpired) {
+          await this.dataSource.manager.delete(CheckoutIdempotency, { id: existing.id });
+        } else {
+          if (existing.requestHash !== requestHash) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_CONFLICT',
+              message:
+                'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+            });
+          }
 
-        if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
-          throw new ConflictException({
-            code: 'CHECKOUT_ALREADY_PROCESSING',
-            message: 'El checkout asociado a esta solicitud todavía está siendo procesado',
-          });
-        }
+          if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
+            throw new ConflictException({
+              code: 'CHECKOUT_ALREADY_PROCESSING',
+              message:
+                'El checkout asociado a esta solicitud todavía está siendo procesado',
+            });
+          }
 
-        if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
-          return existing.response as PosCheckoutResponseDto;
+          if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
+            return this.reconstructReplayResponse(existing.response, dto);
+          }
         }
       }
     }
@@ -200,34 +223,58 @@ export class PosSalesService {
       await queryRunner.startTransaction();
 
       let idempotencyRecord: CheckoutIdempotency | null = null;
-      if (idempotencyKey?.trim()) {
-        const cleanKey = idempotencyKey.trim();
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        try {
-          idempotencyRecord = queryRunner.manager.create(CheckoutIdempotency, {
-            key: cleanKey,
-            requestHash,
-            customerId: customerId ?? null,
-            status: CheckoutIdempotencyStatus.PROCESSING,
-            expiresAt,
-          });
-          await queryRunner.manager.save(CheckoutIdempotency, idempotencyRecord);
-        } catch (err: any) {
-          if (
-            err?.code === '23505' ||
-            err?.message?.includes('duplicate key') ||
-            err?.message?.includes('UNIQUE constraint')
-          ) {
-            throw new ConflictException({
-              code: 'CHECKOUT_ALREADY_PROCESSING',
-              message: 'Solicitud concurrente procesando la misma clave de idempotencia',
-            });
-          }
-          throw err;
-        }
-      }
-
       try {
+        if (cleanKey) {
+          const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+          try {
+            idempotencyRecord = queryRunner.manager.create(CheckoutIdempotency, {
+              key: cleanKey,
+              requestHash,
+              source: null,
+              customerId: customerId ?? null,
+              cartSnapshot: {
+                actorId: userId ?? null,
+                branchId: branchId ?? null,
+              },
+              status: CheckoutIdempotencyStatus.PROCESSING,
+              expiresAt,
+            });
+            await queryRunner.manager.save(CheckoutIdempotency, idempotencyRecord);
+          } catch (err: any) {
+            const isUniqueViolation =
+              err?.code === '23505' ||
+              err?.message?.includes('duplicate key') ||
+              err?.message?.includes('UNIQUE constraint');
+
+            if (isUniqueViolation) {
+              const freshRecord = await this.dataSource.manager.findOne(CheckoutIdempotency, {
+                where: { key: cleanKey },
+              });
+
+              if (freshRecord) {
+                if (freshRecord.requestHash !== requestHash) {
+                  throw new ConflictException({
+                    code: 'IDEMPOTENCY_CONFLICT',
+                    message:
+                      'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+                  });
+                }
+                if (freshRecord.status === CheckoutIdempotencyStatus.COMPLETED) {
+                  if (queryRunner.isTransactionActive ?? true) {
+                    await queryRunner.rollbackTransaction();
+                  }
+                  return this.reconstructReplayResponse(freshRecord.response, dto);
+                }
+              }
+
+              throw new ConflictException({
+                code: 'CHECKOUT_ALREADY_PROCESSING',
+                message: 'Solicitud concurrente procesando la misma clave de idempotencia',
+              });
+            }
+            throw err;
+          }
+        }
         // 3. Validar cliente si fue especificado
         let activeCustomerId: string | null = null;
         if (customerId) {
@@ -709,5 +756,99 @@ export class PosSalesService {
       changeAmount: checkoutRes.change,
       payments: [],
     });
+  }
+
+  private generateRequestHash(dto: PosCheckoutDto, userId?: string): string {
+    const normalizedItems = (dto.items || [])
+      .map((item) => ({
+        itemType: item.itemType,
+        notes: item.notes?.trim() || null,
+        productId: item.productId ?? null,
+        quantity: Number(item.quantity),
+        serviceId: item.serviceId ?? null,
+        unitPrice:
+          item.unitPrice !== undefined && item.unitPrice !== null
+            ? Number(item.unitPrice)
+            : null,
+        variantId: item.variantId ?? null,
+      }))
+      .sort((a, b) => {
+        const keyA = `${a.itemType}:${a.productId ?? ''}:${a.variantId ?? ''}:${a.serviceId ?? ''}:${a.quantity}:${a.unitPrice ?? ''}`;
+        const keyB = `${b.itemType}:${b.productId ?? ''}:${b.variantId ?? ''}:${b.serviceId ?? ''}:${b.quantity}:${b.unitPrice ?? ''}`;
+        return keyA.localeCompare(keyB);
+      });
+
+    const canonicalPayload = {
+      actorId: userId ?? null,
+      amountReceived:
+        dto.amountReceived !== undefined && dto.amountReceived !== null
+          ? Number(dto.amountReceived)
+          : null,
+      branchId: dto.branchId ?? null,
+      customerId: dto.customerId ?? null,
+      discountPercentage:
+        dto.discountPercentage !== undefined && dto.discountPercentage !== null
+          ? Number(dto.discountPercentage)
+          : 0,
+      dteType: dto.dteType ?? DteType.FACTURA,
+      items: normalizedItems,
+      paymentMethod: dto.paymentMethod,
+    };
+
+    const sortObject = (obj: any): any => {
+      if (obj === null || typeof obj !== 'object') {
+        return obj;
+      }
+      if (Array.isArray(obj)) {
+        return obj.map(sortObject);
+      }
+      const sortedKeys = Object.keys(obj).sort();
+      const result: Record<string, any> = {};
+      for (const key of sortedKeys) {
+        result[key] = sortObject(obj[key]);
+      }
+      return result;
+    };
+
+    return createHash('sha256')
+      .update(JSON.stringify(sortObject(canonicalPayload)))
+      .digest('hex');
+  }
+
+  private reconstructReplayResponse(
+    cachedResponse: any,
+    dto: PosCheckoutDto,
+  ): PosCheckoutResponseDto {
+    if (!cachedResponse) {
+      return cachedResponse;
+    }
+    let finalAmountReceived: number | null = null;
+    let finalChange = 0;
+
+    const total = Number(
+      cachedResponse.totalAmount ??
+        cachedResponse.summary?.total ??
+        cachedResponse.total ??
+        0,
+    );
+
+    if (
+      dto.paymentMethod === PosPaymentMethod.CASH &&
+      dto.amountReceived !== undefined &&
+      dto.amountReceived !== null
+    ) {
+      const cashCalc = this.posCashCalculationService.calculate(
+        total,
+        dto.amountReceived,
+      );
+      finalAmountReceived = cashCalc.amountReceived;
+      finalChange = cashCalc.change;
+    }
+
+    return {
+      ...cachedResponse,
+      amountReceived: finalAmountReceived,
+      change: finalChange,
+    };
   }
 }
