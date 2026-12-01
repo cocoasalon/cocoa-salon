@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   useEffect,
@@ -76,7 +76,7 @@ const {
   /**
    * Busca el permiso requerido para la ruta actual.
    *
-   * También reconoce rutas secundarias como:
+   * TambiÃ©n reconoce rutas secundarias como:
    * /inventario/crear
    * /productos/123
    */
@@ -120,7 +120,7 @@ const currentRouteEntry = Object.entries(ROUTE_PERMISSIONS)
   ]);
 
   /**
-   * Obtiene los permisos después de recuperar la sesión
+   * Obtiene los permisos despuÃ©s de recuperar la sesiÃ³n
    * y antes de mostrar el Sidebar.
    */
   useEffect(() => {
@@ -150,8 +150,8 @@ const loadPermissions = async (): Promise<void> => {
     }
 
     /*
-     * Respuesta vacía:
-     * no se concede ningún permiso por defecto.
+     * Respuesta vacÃ­a:
+     * no se concede ningÃºn permiso por defecto.
      */
     if (
       !Array.isArray(result.permissions) ||
@@ -169,8 +169,8 @@ const loadPermissions = async (): Promise<void> => {
   } catch {
     if (!isCancelled) {
       /*
-       * Error de red, servidor o respuesta inválida.
-       * Se aplica fail closed: ningún permiso.
+       * Error de red, servidor o respuesta invÃ¡lida.
+       * Se aplica fail closed: ningÃºn permiso.
        */
       setPermissions([]);
       setPermissionsError(
@@ -243,7 +243,7 @@ useEffect(() => {
 ]);
 
   /**
-   * No muestra el ERP mientras se recupera la sesión
+   * No muestra el ERP mientras se recupera la sesiÃ³n
    * o se cargan los permisos.
    */
   if (isInitializing || isLoadingPermissions) {
@@ -260,7 +260,7 @@ useEffect(() => {
 
   /**
    * Impide mostrar el ERP antes de cambiar
-   * la contraseña temporal.
+   * la contraseÃ±a temporal.
    */
   if (mustChangePassword) {
     return <ERPLayoutLoading />;
@@ -281,7 +281,7 @@ useEffect(() => {
   }
 
   /**
-   * Evita mostrar durante un instante una página
+   * Evita mostrar durante un instante una pÃ¡gina
    * para la cual el usuario no tiene permiso.
    */
   if (!hasRoutePermission) {
@@ -292,6 +292,7 @@ useEffect(() => {
     <div className="flex min-h-screen min-w-0 bg-white">
       <Sidebar
         permissions={permissions}
+        canReadNotifications={user.rol === "ADMIN" || user.rol === "SUPERADMIN" || user.permissions?.includes("notifications.read") === true}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
       />
@@ -315,13 +316,13 @@ function ERPLayoutLoading() {
     <main
       className="grid min-h-screen place-items-center bg-white"
       role="status"
-      aria-label="Validando sesión"
+      aria-label="Validando sesiÃ³n"
     >
       <div className="flex flex-col items-center gap-3">
         <div className="size-8 animate-spin rounded-full border-4 border-gray-200 border-t-[#55B559]" />
 
         <p className="text-sm text-[#4A4A4A]">
-          Validando sesión...
+          Validando sesiÃ³n...
         </p>
       </div>
     </main>
@@ -364,9 +365,10 @@ function ERPAccessUnavailable({
           onClick={onLogout}
           className="ml-3 h-11 rounded-lg border border-[#1C21D1] px-6 font-semibold text-[#1C21D1]"
         >
-          Cerrar sesión
+          Cerrar sesiÃ³n
         </button>
       </section>
     </main>
   );
 }
+

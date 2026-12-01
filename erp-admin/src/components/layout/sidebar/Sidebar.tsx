@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
@@ -11,12 +11,14 @@ import { sidebarItems } from "./sidebar-items";
 
 interface SidebarProps {
   permissions: PermissionCode[];
+  canReadNotifications: boolean;
   isOpen: boolean;
   onClose: () => void;
 }
 
 export default function Sidebar({
   permissions,
+  canReadNotifications,
   isOpen,
   onClose,
 }: SidebarProps) {
@@ -28,16 +30,17 @@ export default function Sidebar({
    * Las opciones sin permiso se eliminan completamente.
    * No se renderizan deshabilitadas.
    */
-  const authorizedItems = sidebarItems.filter((item) =>
-    permissionSet.has(item.permission),
-  );
+  const authorizedItems = sidebarItems.filter((item) => {
+    if (item.id === "notificaciones") return canReadNotifications;
+    return item.permission ? permissionSet.has(item.permission) : false;
+  });
 
   return (
     <>
       {isOpen && (
         <button
           type="button"
-          aria-label="Cerrar menú de navegación"
+          aria-label="Cerrar menÃº de navegaciÃ³n"
           onClick={onClose}
           className="fixed inset-0 z-40 bg-black/40 lg:hidden"
         />
@@ -57,7 +60,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar menú"
+            aria-label="Cerrar menÃº"
             className="flex size-10 items-center justify-center rounded-md text-brand-primary hover:bg-brand-secondary lg:hidden"
           >
             <X
@@ -69,7 +72,7 @@ export default function Sidebar({
 
         <nav
           className="mt-10 flex flex-col gap-[5px]"
-          aria-label="Navegación principal"
+          aria-label="NavegaciÃ³n principal"
           onClick={onClose}
         >
           {authorizedItems.map((item) => (
@@ -90,3 +93,4 @@ export default function Sidebar({
     </>
   );
 }
+
