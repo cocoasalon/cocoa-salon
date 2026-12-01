@@ -3,16 +3,22 @@
 import {
   AUTH_SESSION_CHANGED_EVENT,
   hasActiveSession,
+  clearAuthSession,
   readSessionUser,
 } from "@/lib/auth-session";
 import {
+  Bell,
   ChevronDown,
+  Heart,
+  LogOut,
   LogIn,
   Menu,
   Search,
   ShoppingCart,
   User,
   UserPlus,
+  UserRound,
+  Truck,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,6 +36,7 @@ import {
 import { MiniCart } from "@/components/cart/MiniCart";
 import { AuthBenefitsBar } from "@/components/auth/AuthBenefitsBar";
 import Logo from "@/components/brand/Logo";
+import { logoutUser } from "@/services/auth/auth.service";
 import TopBar from "@/components/layout/TopBar";
 import { useCart } from "@/hooks/cart/useCart";
 import { usePublicCategories } from "@/hooks/categories/usePublicCategories";
@@ -79,6 +86,7 @@ export default function Header() {
     setUserName,
   ] = useState("Mi cuenta");
 
+  const [mobileLogoutConfirmOpen, setMobileLogoutConfirmOpen] = useState(false);
   const [
     search,
     setSearch,
@@ -217,6 +225,21 @@ export default function Header() {
     setMobileCategoriesOpen(false);
   };
 
+  const handleMobileLogout = () => {
+    void logoutUser().catch(() => undefined);
+    clearAuthSession();
+    setMobileLogoutConfirmOpen(false);
+    closeMobileMenu();
+    router.replace("/");
+  };
+
+  const mobileAccountLinks = [
+    { href: "/cuenta", label: "Cuenta", icon: UserRound },
+    { href: "/cuenta/pedidos", label: "Pedidos", icon: ShoppingCart },
+    { href: "/cuenta/favoritos", label: "Favoritos", icon: Heart },
+    { href: "/cuenta/direcciones", label: "Direcciones", icon: Truck },
+    { href: "/cuenta/notificaciones", label: "Notificaciones", icon: Bell },
+  ];
   const closeCategoryMenus = () => {
     setCategoriesOpen(false);
     setMobileCategoriesOpen(false);
@@ -533,6 +556,72 @@ export default function Header() {
                   </div>
                 ) : null}
               </div>
+              {authenticated ? (
+                <section className="mt-5 rounded-xl bg-[#F7F7F7] p-3">
+                  <h2 className="px-3 pb-3 text-xs font-bold uppercase tracking-wider text-brand-primary">
+                    Mi cuenta
+                  </h2>
+
+                  <div className="space-y-1">
+                    {mobileAccountLinks.map(({ href, label, icon: Icon }) => {
+                      const active = href === "/cuenta"
+                        ? pathname === href
+                        : pathname === href || pathname.startsWith(`${href}/`);
+
+                      return (
+                        <Link
+                          key={href}
+                          href={href}
+                          onClick={closeMobileMenu}
+                          aria-current={active ? "page" : undefined}
+                          className={`flex min-h-11 items-center gap-3 rounded-lg border-l-4 px-3 py-3 text-sm transition-colors ${
+                            active
+                              ? "border-brand-primary bg-white font-semibold text-brand-primary"
+                              : "border-transparent text-brand-navbar-text hover:bg-white"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+                          {label}
+                        </Link>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => setMobileLogoutConfirmOpen((value) => !value)}
+                      className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm font-medium text-brand-primary hover:bg-white"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Cerrar sesión
+                    </button>
+
+                    {mobileLogoutConfirmOpen ? (
+                      <div className="rounded-lg border border-brand-navbar-border bg-white p-3">
+                        <p className="text-sm font-medium">¿Quieres cerrar tu sesión?</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Tendrás que iniciar sesión nuevamente para acceder a tu cuenta.
+                        </p>
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setMobileLogoutConfirmOpen(false)}
+                            className="min-h-10 flex-1 rounded-md border border-slate-300 px-3 text-sm"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleMobileLogout}
+                            className="min-h-10 flex-1 rounded-md bg-brand-primary px-3 text-sm font-semibold text-brand-text-claro"
+                          >
+                            Confirmar
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+              ) : null}
             </nav>
           </aside>
         </div>

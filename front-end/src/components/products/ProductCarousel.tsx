@@ -183,7 +183,7 @@ export default function ProductCarousel({
         }}
         className={isCarousel
           ? "flex snap-x snap-mandatory gap-6 overflow-x-auto pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          : "grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4"}
+          : products.length <= 2 ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),280px))] justify-center gap-6" : "grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4"}
       >
         {products.map((product) => (
           <div

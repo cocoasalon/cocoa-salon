@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -34,12 +35,17 @@ export function CustomerPortal({ children }: { children: ReactNode }) {
     readAuthSessionIdentity,
     () => null,
   );
+  const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
-    if (sessionIdentity === null && !logoutRequestRef.current) {
+    setIsHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (isHydrated && sessionIdentity === null && !logoutRequestRef.current) {
       router.replace("/login");
     }
-  }, [router, sessionIdentity]);
+  }, [isHydrated, router, sessionIdentity]);
 
   const handleLogout = useCallback(() => {
     if (logoutRequestRef.current) return;
@@ -56,7 +62,7 @@ export function CustomerPortal({ children }: { children: ReactNode }) {
     void logoutRequest.catch(() => undefined);
   }, [router]);
 
-  if (!sessionIdentity) {
+  if (!isHydrated || !sessionIdentity) {
     return <p role="status" className="px-6 py-12 text-center text-[#4A4A4A]">Comprobando sesión...</p>;
   }
 
