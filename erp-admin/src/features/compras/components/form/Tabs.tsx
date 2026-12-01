@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { type KeyboardEvent, useRef } from "react";
 
@@ -32,7 +32,10 @@ export function Tabs<T extends string>({
     tabRefs.current[index]?.focus();
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+  const handleKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
     const enabledIndexes = items
       .map((item, index) => (item.disabled ? null : index))
       .filter((index): index is number => index !== null);
@@ -46,7 +49,9 @@ export function Tabs<T extends string>({
       targetIndex = enabledIndexes[(position + 1) % enabledIndexes.length];
     } else if (event.key === "ArrowLeft") {
       targetIndex =
-        enabledIndexes[(position - 1 + enabledIndexes.length) % enabledIndexes.length];
+        enabledIndexes[
+          (position - 1 + enabledIndexes.length) % enabledIndexes.length
+        ];
     } else if (event.key === "Home") {
       targetIndex = enabledIndexes[0];
     } else if (event.key === "End") {
@@ -80,11 +85,11 @@ export function Tabs<T extends string>({
             disabled={item.disabled}
             onClick={() => onValueChange(item.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
-            className="min-h-11 min-w-0 rounded-[2px] border 
-            border-brand-secondary bg-brand-secondary px-3 py-2 text-sm font-semibold
-             text-[#202124] disabled:cursor-not-allowed disabled:opacity-50 
-             aria-selected:bg-brand-background focus-visible:relative focus-visible:z-10 focus-visible:outline-2 
-             focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
+            className={`min-h-11 min-w-0 rounded-[3px] border px-3 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary ${
+              isActive
+                ? "border-[#111111] bg-[#111111] text-white"
+                : "border-transparent bg-[#F3F4F6] text-[#202124] hover:bg-[#E9EAEC]"
+            }`}
           >
             {item.label}
           </button>

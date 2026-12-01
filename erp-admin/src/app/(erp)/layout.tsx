@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import {
   useEffect,
@@ -322,7 +322,7 @@ function ERPLayoutLoading() {
         <div className="size-8 animate-spin rounded-full border-4 border-gray-200 border-t-[#55B559]" />
 
         <p className="text-sm text-[#4A4A4A]">
-          Validando sesiÃ³n...
+          Validando sesión...
         </p>
       </div>
     </main>

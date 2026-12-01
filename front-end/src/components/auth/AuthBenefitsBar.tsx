@@ -6,10 +6,10 @@ import {
 } from "lucide-react";
 
 const authBenefits = [
-  [Truck, "EnvÃ­os gratis en compras +$50"],
-  [RefreshCcw, "Devoluciones hasta 30 dÃ­as"],
+  [Truck, "Env\u00EDos gratis en compras +$50"],
+  [RefreshCcw, "Devoluciones hasta 30 d\u00EDas"],
   [ShieldCheck, "Pago 100% seguro"],
-  [Headphones, "Atención personal"],
+  [Headphones, "Atenci\u00F3n personal"],
 ] as const;
 
 interface AuthBenefitsBarProps {
