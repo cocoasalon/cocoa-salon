@@ -117,7 +117,7 @@ export default function Topbar({
   }, [isNotificationsOpen]);
 
   /**
-   * Carga las notificaciones no leídas
+   * Carga las notificaciones no leÃ­das
    * cuando se abre el dropdown.
    */
  useEffect(() => {
@@ -210,7 +210,7 @@ async function handleNotificationClick(
   notification: NotificationItem,
 ): Promise<void> {
   try {
-    // Marcar como leída únicamente si todavía está pendiente.
+    // Marcar como leÃ­da Ãºnicamente si todavÃ­a estÃ¡ pendiente.
     if (!notification.isRead) {
       await markNotificationAsRead(
         notification.id,
@@ -218,14 +218,14 @@ async function handleNotificationClick(
     }
 
     // Quitar inmediatamente del dropdown,
-    // ya que este muestra únicamente notificaciones no leídas.
+    // ya que este muestra Ãºnicamente notificaciones no leÃ­das.
     setNotifications((current) =>
       current.filter(
         (item) => item.id !== notification.id,
       ),
     );
 
-    // Sincronizar contador, tabla y demás componentes.
+    // Sincronizar contador, tabla y demÃ¡s componentes.
     window.dispatchEvent(
       new CustomEvent(
         NOTIFICATIONS_UPDATED_EVENT,
@@ -243,7 +243,7 @@ async function handleNotificationClick(
       return;
     }
 
-    // Navegar según el recurso relacionado.
+    // Navegar segÃºn el recurso relacionado.
     switch (notification.referenceType) {
       case "CUSTOMER":
         router.push(
@@ -255,7 +255,7 @@ async function handleNotificationClick(
 
       case "ORDER":
         router.push(
-          `/pedidos/${notification.referenceId}`,
+          `/ventas/${notification.referenceId}`,
         );
         break;
 
@@ -270,7 +270,7 @@ async function handleNotificationClick(
     }
   } catch (error) {
     console.error(
-      "Error al procesar la notificación:",
+      "Error al procesar la notificaciÃ³n:",
       error,
     );
   }
@@ -292,14 +292,14 @@ async function handleNotificationClick(
 
       setUnreadCount(result.unreadCount);
 
-      // El dropdown muestra únicamente no leídas.
+      // El dropdown muestra Ãºnicamente no leÃ­das.
       setNotifications([]);
             window.dispatchEvent(
         new CustomEvent(NOTIFICATIONS_UPDATED_EVENT),
       );
     } catch (error) {
       console.error(
-        "Error al marcar todas las notificaciones como leídas:",
+        "Error al marcar todas las notificaciones como leÃ­das:",
         error,
       );
     } finally {
@@ -313,7 +313,7 @@ async function handleNotificationClick(
         <button
           type="button"
           onClick={onMenuClick}
-          aria-label="Abrir menú de navegación"
+          aria-label="Abrir menÃº de navegaciÃ³n"
           aria-controls="erp-sidebar"
           className="flex size-10 shrink-0 items-center justify-center rounded-md text-gray-700 hover:bg-gray-100 lg:hidden"
         >
@@ -331,7 +331,7 @@ async function handleNotificationClick(
       <div className="flex items-center gap-2 sm:gap-6">
         {canReadNotifications && <div
           ref={notificationsRef}
-          className="relative"
+          className="relative shrink-0"
         >
           <NotificationBell
             count={unreadCount}
@@ -368,3 +368,4 @@ async function handleNotificationClick(
     </header>
   );
 }
+

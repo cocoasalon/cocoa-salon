@@ -31,7 +31,7 @@ export default function LegalReacceptance() {
 
     getLegalAcceptanceStatus(controller.signal).then((status) => {
       if (controller.signal.aborted) return;
-      setPending(status.requiresAcceptance ? status.documents.filter(({ accepted }) => !accepted) : []);
+      setPending(status.requiresAcceptance ? status.documents : []);
       setStatusError(false);
       setLoadedRevision(revision);
     }).catch(() => {

@@ -3,16 +3,24 @@
 import {
   AUTH_SESSION_CHANGED_EVENT,
   hasActiveSession,
+  clearAuthSession,
   readSessionUser,
 } from "@/lib/auth-session";
 import {
+  Bell,
   ChevronDown,
+  Heart,
+  House,
+  LayoutGrid,
+  LogOut,
   LogIn,
   Menu,
   Search,
   ShoppingCart,
   User,
   UserPlus,
+  UserRound,
+  Truck,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -30,9 +38,15 @@ import {
 import { MiniCart } from "@/components/cart/MiniCart";
 import { AuthBenefitsBar } from "@/components/auth/AuthBenefitsBar";
 import Logo from "@/components/brand/Logo";
-import TopBar from "@/components/layout/TopBar";
+import { logoutUser } from "@/services/auth/auth.service";
 import { useCart } from "@/hooks/cart/useCart";
+import { useCart as useCartContext } from "@/contexts/CartContext";
 import { usePublicCategories } from "@/hooks/categories/usePublicCategories";
+
+const mobileNavRow =
+  "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors hover:bg-brand-navbar-hover focus-visible:outline-2 focus-visible:outline-brand-primary";
+const activeMobileNavRow = "bg-brand-navbar-hover font-semibold text-brand-primary";
+const SEARCH_DELAY_MS = 600;
 
 export default function Header() {
   const pathname = usePathname();
@@ -64,10 +78,7 @@ export default function Header() {
     setAccountOpen,
   ] = useState(false);
 
-  const [
-    cartOpen,
-    setCartOpen,
-  ] = useState(false);
+  const { cartOpen, openCart, closeCart } = useCartContext();
 
   const [
     authenticated,
@@ -79,10 +90,16 @@ export default function Header() {
     setUserName,
   ] = useState("Mi cuenta");
 
+  const [mobileLogoutConfirmOpen, setMobileLogoutConfirmOpen] = useState(false);
   const [
     search,
     setSearch,
   ] = useState("");
+  const searchTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => window.clearTimeout(searchTimer.current);
+  }, [pathname]);
 
   const {
     categories,
@@ -195,28 +212,58 @@ export default function Header() {
       );
   }, []);
 
-  const submitSearch = (
-    event: FormEvent,
-  ) => {
-    event.preventDefault();
-
-    const value =
-      search.trim();
-
-    router.push(
-      value
-        ? `/productos?search=${encodeURIComponent(
-            value,
-          )}`
-        : "/productos",
-    );
-  };
-
   const closeMobileMenu = () => {
+    window.clearTimeout(searchTimer.current);
     setMobileOpen(false);
     setMobileCategoriesOpen(false);
   };
 
+  const runSearch = (text: string, fromMobileMenu: boolean) => {
+    window.clearTimeout(searchTimer.current);
+    if (fromMobileMenu) closeMobileMenu();
+
+    const isCatalog = pathname === "/productos";
+    const params = new URLSearchParams(isCatalog ? window.location.search : "");
+    const query = text.trim();
+    if (query) params.set("search", query);
+    else params.delete("search");
+    params.delete("page");
+
+    const queryString = params.toString();
+    const href = queryString ? `/productos?${queryString}` : "/productos";
+    if (isCatalog) router.replace(href, { scroll: false });
+    else router.push(href);
+  };
+
+  const scheduleSearch = (text: string, fromMobileMenu = false) => {
+    setSearch(text);
+    window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(
+      () => runSearch(text, fromMobileMenu),
+      SEARCH_DELAY_MS,
+    );
+  };
+
+  const submitSearch = (event: FormEvent, fromMobileMenu = false) => {
+    event.preventDefault();
+    runSearch(search, fromMobileMenu);
+  };
+
+  const handleMobileLogout = () => {
+    void logoutUser().catch(() => undefined);
+    clearAuthSession();
+    setMobileLogoutConfirmOpen(false);
+    closeMobileMenu();
+    router.replace("/");
+  };
+
+  const mobileAccountLinks = [
+    { href: "/cuenta", label: "Cuenta", icon: UserRound },
+    { href: "/cuenta/pedidos", label: "Pedidos", icon: ShoppingCart },
+    { href: "/cuenta/favoritos", label: "Favoritos", icon: Heart },
+    { href: "/cuenta/direcciones", label: "Direcciones", icon: Truck },
+    { href: "/cuenta/notificaciones", label: "Notificaciones", icon: Bell },
+  ];
   const closeCategoryMenus = () => {
     setCategoriesOpen(false);
     setMobileCategoriesOpen(false);
@@ -325,11 +372,7 @@ export default function Header() {
 
           <input
             value={search}
-            onChange={(event) =>
-              setSearch(
-                event.target.value,
-              )
-            }
+            onChange={(event) => scheduleSearch(event.target.value)}
             className="h-10 w-full bg-transparent px-2 text-sm text-brand-navbar-text outline-none placeholder:text-brand-navbar-text/60 focus:outline-none focus-visible:outline-none focus-visible:ring-0"
             placeholder="Buscar Productos"
             aria-label="Buscar productos"
@@ -338,9 +381,7 @@ export default function Header() {
 
         <button
           type="button"
-          onClick={() =>
-            setCartOpen(true)
-          }
+          onClick={openCart}
           aria-label={`Abrir carrito. ${totalItems} productos`}
           className="relative ml-auto rounded-full p-2 transition-colors hover:bg-brand-navbar-hover md:ml-0"
         >
@@ -449,7 +490,7 @@ export default function Header() {
           }}
         >
           <aside className="h-full w-[min(88vw,340px)] overflow-y-auto bg-brand-navbar p-5 text-brand-navbar-text shadow-2xl">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pb-3">
               <Logo placement="store_header" size="sm" />
 
               <button
@@ -458,43 +499,37 @@ export default function Header() {
                   closeMobileMenu
                 }
                 aria-label="Cerrar menú"
+                className="grid size-11 place-items-center rounded-lg hover:bg-brand-navbar-hover focus-visible:outline-2 focus-visible:outline-brand-primary"
               >
-                <X />
+                <X className="size-5" aria-hidden="true" />
               </button>
             </div>
 
             <form
-              onSubmit={
-                submitSearch
-              }
-              className="mt-6 flex items-center rounded border border-brand-navbar-text px-3 text-brand-navbar-text transition focus-within:border-brand-primary focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary"
+              onSubmit={(event) => submitSearch(event, true)}
+              className="flex items-center gap-2 rounded-lg border border-brand-navbar-border bg-brand-navbar-hover px-3 transition focus-within:border-brand-primary focus-within:outline-2 focus-within:outline-brand-primary"
             >
-              <Search className="h-4 w-4 text-brand-navbar-text" />
+              <Search className="size-4 shrink-0" aria-hidden="true" />
 
               <input
                 value={search}
-                onChange={(
-                  event,
-                ) =>
-                  setSearch(
-                    event.target
-                      .value,
-                  )
-                }
-                className="h-11 min-w-0 flex-1 bg-transparent px-2 text-brand-navbar-text outline-none placeholder:text-brand-navbar-text/60"
+                onChange={(event) => scheduleSearch(event.target.value, true)}
+                className="h-11 min-w-0 flex-1 bg-transparent text-base text-brand-navbar-text outline-none placeholder:text-brand-navbar-text/60"
                 placeholder="Buscar productos"
                 aria-label="Buscar productos"
               />
             </form>
 
-            <nav className="mt-6 space-y-1">
+            <nav aria-label="Menú principal" className="mt-4 space-y-1">
               <Link
                 href="/"
                 onClick={
                   closeMobileMenu
                 }
-                className="block rounded px-3 py-3 hover:bg-brand-navbar-hover"
+                aria-current={pathname === "/" ? "page" : undefined}
+                className={`${mobileNavRow} ${pathname === "/" ? activeMobileNavRow : ""}`}
               >
+                <House className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                 Inicio
               </Link>
 
@@ -512,12 +547,14 @@ export default function Header() {
                   aria-expanded={
                     mobileCategoriesOpen
                   }
-                  className="flex w-full items-center justify-between rounded px-3 py-3 text-left font-semibold hover:bg-brand-navbar-hover"
+                  className={mobileNavRow}
                 >
+                  <LayoutGrid className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                   Categorías
 
                   <ChevronDown
-                    className={`h-4 w-4 transition-transform ${
+                    aria-hidden="true"
+                    className={`ml-auto size-4 shrink-0 transition-transform ${
                       mobileCategoriesOpen
                         ? "rotate-180"
                         : ""
@@ -526,13 +563,76 @@ export default function Header() {
                 </button>
 
                 {mobileCategoriesOpen ? (
-                  <div className="ml-3 border-l border-brand-navbar-border pl-2">
+                  <div className="ml-5 border-l border-brand-navbar-border pl-2">
                     {
                       categoryLinks
                     }
                   </div>
                 ) : null}
               </div>
+              {authenticated ? (
+                <section className="mt-3 border-t border-brand-navbar-border pt-3">
+                  <h2 className="mb-1 px-3 font-sans text-xs font-semibold uppercase tracking-wider text-brand-navbar-text/70">
+                    Mi cuenta
+                  </h2>
+
+                  <div className="space-y-1">
+                    {mobileAccountLinks.map(({ href, label, icon: Icon }) => {
+                      const active = href === "/cuenta"
+                        ? pathname === href
+                        : pathname === href || pathname.startsWith(`${href}/`);
+
+                      return (
+                        <Link
+                          key={href}
+                          href={href}
+                          onClick={closeMobileMenu}
+                          aria-current={active ? "page" : undefined}
+                          className={`${mobileNavRow} ${active ? activeMobileNavRow : ""}`}
+                        >
+                          <Icon className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                          {label}
+                        </Link>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => setMobileLogoutConfirmOpen((value) => !value)}
+                      aria-expanded={mobileLogoutConfirmOpen}
+                      className={mobileNavRow}
+                    >
+                      <LogOut className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                      Cerrar sesión
+                    </button>
+
+                    {mobileLogoutConfirmOpen ? (
+                      <div className="rounded-lg border border-brand-navbar-border bg-white p-3">
+                        <p className="text-sm font-medium">¿Quieres cerrar tu sesión?</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Tendrás que iniciar sesión nuevamente para acceder a tu cuenta.
+                        </p>
+                        <div className="mt-3 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setMobileLogoutConfirmOpen(false)}
+                            className="min-h-10 flex-1 rounded-md border border-slate-300 px-3 text-sm"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleMobileLogout}
+                            className="min-h-10 flex-1 rounded-md bg-brand-primary px-3 text-sm font-semibold text-brand-text-claro"
+                          >
+                            Confirmar
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+              ) : null}
             </nav>
           </aside>
         </div>
@@ -540,9 +640,7 @@ export default function Header() {
 
       <MiniCart
         isOpen={cartOpen}
-        onClose={() =>
-          setCartOpen(false)
-        }
+        onClose={closeCart}
         items={items}
         totalItems={
           totalItems

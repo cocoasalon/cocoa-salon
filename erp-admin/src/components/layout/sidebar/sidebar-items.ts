@@ -1,13 +1,13 @@
-import {
+﻿import {
   LayoutDashboard,
-  Package,
+  Truck,
   ShoppingCart,
-  Store,
+  Package,
   Boxes,
   Users,
+  Store,
+  BarChart3,
   Handshake,
-  Truck,
-  CirclePlus,
   List,
 } from "lucide-react";
 
@@ -22,25 +22,25 @@ export const sidebarItems: SidebarItemType[] = [
     permission: "dashboard:read",
   },
   {
+    id: "proveedores",
+    label: "Proveedores",
+    href: "/Provedor",
+    icon: Truck,
+    permission: "suppliers:read",
+  },
+  {
+    id: "compras",
+    label: "Compras",
+    href: "/compras",
+    icon: ShoppingCart,
+    permission: "purchases:read",
+  },
+  {
     id: "productos",
     label: "Productos",
     href: "/productos",
     icon: Package,
     permission: "products:read",
-  },
-  {
-    id: "pedidos",
-    label: "Ventas",
-    href: "/pedidos",
-    icon: ShoppingCart,
-    permission: "orders:read",
-  },
-  {
-    id: "punto-venta",
-    label: "Punto de venta",
-    href: "/punto-venta",
-    icon: Store,
-    permission: "pos:access",
   },
   {
     id: "inventario",
@@ -57,6 +57,20 @@ export const sidebarItems: SidebarItemType[] = [
     permission: "customers:read",
   },
   {
+    id: "punto-venta",
+    label: "Punto de venta",
+    href: "/punto-venta",
+    icon: Store,
+    permission: "pos:access",
+  },
+  {
+    id: "ventas",
+    label: "Ventas",
+    href: "/ventas",
+    icon: BarChart3,
+    permission: "orders:read",
+  },
+  {
     id: "equipo",
     label: "Equipo",
     href: "/equipo",
@@ -64,22 +78,8 @@ export const sidebarItems: SidebarItemType[] = [
     permission: "users:read",
   },
   {
-    id: "Provedor",
-    label: "Provedores",
-    href: "/Provedor",
-    icon: Truck,
-    permission: "suppliers:read",
-  },
-  {
-    id: "compras",
-    label: "Compras",
-    href: "/compras",
-    icon: CirclePlus,
-    permission: "purchases:read",
-  },
-  {
     id: "contenido",
-    label: "Contenido",
+    label: "Gestión de contenido",
     href: "/contenido",
     icon: List,
     permission: "CONTENT_READ",

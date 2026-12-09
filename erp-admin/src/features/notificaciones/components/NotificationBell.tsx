@@ -1,4 +1,4 @@
-import { Bell } from "lucide-react";
+﻿import { Bell } from "lucide-react";
 
 interface NotificationBellProps {
   count?: number;
@@ -18,17 +18,18 @@ export default function NotificationBell({
           ? `Notificaciones, ${count} sin leer`
           : "Notificaciones"
       }
-      className="relative"
+      aria-haspopup="true"
+      className="relative flex size-10 shrink-0 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-brand-secondary hover:text-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
     >
       <Bell
         size={22}
-        className="text-gray-600"
+        strokeWidth={1.8}
         aria-hidden="true"
       />
 
       {count > 0 && (
-        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-yellow-400 px-1 text-[10px] font-semibold text-black">
-          {count}
+        <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-primary px-1 text-[10px] font-semibold text-white ring-2 ring-white">
+          {count > 99 ? "99+" : count}
         </span>
       )}
     </button>

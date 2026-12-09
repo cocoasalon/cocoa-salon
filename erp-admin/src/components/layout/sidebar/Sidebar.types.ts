@@ -1,9 +1,9 @@
-import type { LucideIcon } from "lucide-react";
+﻿import type { LucideIcon } from "lucide-react";
 
 import type { PermissionCode } from "@/types/auth/permissions.types";
 
 /**
- * Configuración completa de una opción del Sidebar.
+ * ConfiguraciÃ³n completa de una opciÃ³n del Sidebar.
  * Incluye el permiso utilizado para filtrar.
  */
 export interface SidebarItemType {
@@ -11,7 +11,7 @@ export interface SidebarItemType {
   label: string;
   href: string;
   icon: LucideIcon;
-  permission: PermissionCode;
+  permission?: PermissionCode;
 }
 
 /**

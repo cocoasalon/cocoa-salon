@@ -1,3 +1,3 @@
 ﻿"use client";
 
-export { default } from "@/features/ventas/components/SalesPage";
+export { default } from "@/features/pedidos/components/OrdersPage";

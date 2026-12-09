@@ -125,12 +125,12 @@ export default function CmsServicesSection() {
         </span>
         <div
           aria-hidden="true"
-          className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-8 max-sm:flex max-sm:gap-3 max-sm:overflow-hidden max-sm:pb-4 sm:grid-cols-2 lg:grid-cols-3"
         >
           {["first", "second", "third"].map((item) => (
             <div
               key={item}
-              className="bg-brand-surface p-3 shadow-sm"
+              className="bg-brand-surface p-3 shadow-sm max-sm:w-[86%] max-sm:shrink-0"
             >
               <div className="aspect-[4/5] animate-pulse bg-brand-surface-muted" />
               <div className="mx-auto mt-4 h-3 w-2/3 animate-pulse rounded bg-brand-surface-muted" />

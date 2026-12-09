@@ -99,6 +99,10 @@ export default function ServicesSection({
       : services.length === 2
         ? "mx-auto max-w-[800px] sm:grid-cols-2"
         : "mx-auto max-w-[1120px] sm:grid-cols-2 lg:grid-cols-3";
+  const hasCarousel = services.length > 1;
+  const carouselClass = hasCarousel
+    ? "max-sm:flex max-sm:snap-x max-sm:snap-mandatory max-sm:gap-3 max-sm:overflow-x-auto max-sm:pb-4 max-sm:[&>article]:w-[86%] max-sm:[&>article]:shrink-0 max-sm:[&>article]:snap-start"
+    : "";
 
   return (
     <section
@@ -125,7 +129,12 @@ export default function ServicesSection({
           </p>
         </div>
 
-        <div className={`mt-6 grid w-full gap-5 lg:gap-7 ${gridWidthClass}`}>
+        <div
+          role={hasCarousel ? "region" : undefined}
+          aria-label={hasCarousel ? "Tarjetas de servicios" : undefined}
+          tabIndex={hasCarousel ? 0 : undefined}
+          className={`mt-6 grid w-full gap-5 lg:gap-7 ${gridWidthClass} ${carouselClass}`}
+        >
           {services.map(
             (service) => {
               return (

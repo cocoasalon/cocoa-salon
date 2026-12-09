@@ -33,7 +33,11 @@ const nextConfig: NextConfig = {
       ...uploadPatterns,
       {
         protocol: "https",
-        hostname: "images.unsplash.com",
+        hostname: "cocoa-salon.onrender.com",
+        pathname: "/uploads/**",
+      },
+      {
+        protocol: "https",        hostname: "images.unsplash.com",
       },
     ],
   },

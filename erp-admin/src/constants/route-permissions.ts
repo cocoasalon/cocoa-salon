@@ -1,4 +1,4 @@
-import type { PermissionCode } from "@/types/auth/permissions.types";
+﻿import type { PermissionCode } from "@/types/auth/permissions.types";
 
 export const ROUTE_PERMISSIONS: Record<
   string,
@@ -6,6 +6,7 @@ export const ROUTE_PERMISSIONS: Record<
 > = {
   "/dashboard": "dashboard:read",
   "/productos": "products:read",
+  "/ventas": "orders:read",
   "/pedidos": "orders:read",
   "/punto-venta": "pos:access",
   "/inventario": "inventory:read",
@@ -22,3 +23,4 @@ export function getFirstAllowedRoute(permissions: readonly string[] = []): strin
     permissions.includes(permission),
   )?.[0] ?? null;
 }
+

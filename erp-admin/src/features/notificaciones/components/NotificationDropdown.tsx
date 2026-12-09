@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { Clock, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -24,19 +24,12 @@ function getRelativeTime(createdAt: string): string {
     Math.floor((now - createdTime) / 60000),
   );
 
-  if (minutes < 1) {
-    return "ahora";
-  }
-
-  if (minutes < 60) {
-    return `hace ${minutes} min`;
-  }
+  if (minutes < 1) return "ahora";
+  if (minutes < 60) return `hace ${minutes} min`;
 
   const hours = Math.floor(minutes / 60);
 
-  if (hours < 24) {
-    return `hace ${hours} h`;
-  }
+  if (hours < 24) return `hace ${hours} h`;
 
   const days = Math.floor(hours / 24);
 
@@ -69,36 +62,21 @@ export default function NotificationDropdown({
   return (
     <div
       className="
-        absolute
-        right-[-3.25rem]
-        top-full
-        z-50
-        mt-3
-        w-[calc(100vw-2rem)]
-        max-w-[520px]
-        overflow-hidden
-        rounded-md
-        border
-        border-gray-300
-        bg-white
-        shadow-lg
-
-        sm:right-[-2rem]
-        sm:w-[520px]
-
-        lg:right-auto
-        lg:left-1/2
-        lg:-translate-x-[47%]
+        absolute right-0 top-full z-50 mt-3
+        w-[min(520px,calc(100vw-2rem))]
+        max-w-[calc(100vw-2rem)]
+        overflow-hidden rounded-xl border border-gray-200
+        bg-white shadow-xl
       "
     >
-      <div className="flex items-start justify-between gap-3 bg-[#DCE8FF] px-3 py-3 sm:items-center sm:px-4">
+      <div className="flex items-start justify-between gap-3 border-b border-gray-100 bg-brand-secondary px-4 py-4 sm:items-center sm:px-5">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-gray-950">
             Notificaciones
           </h2>
 
-          <p className="text-xs text-gray-700">
-            {unreadCount} Sin leer
+          <p className="mt-0.5 text-xs text-gray-600">
+            {unreadCount} sin leer
           </p>
 
           {unreadCount > 0 && (
@@ -106,7 +84,7 @@ export default function NotificationDropdown({
               type="button"
               onClick={onMarkAllAsRead}
               disabled={isMarkingAllAsRead}
-              className="mt-1 text-left text-xs font-medium text-[#1C21D1] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-2 text-left text-xs font-semibold text-brand-primary transition-opacity hover:opacity-75 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isMarkingAllAsRead
                 ? "Marcando..."
@@ -118,19 +96,19 @@ export default function NotificationDropdown({
         <button
           type="button"
           onClick={handleViewAll}
-          className="shrink-0 rounded-md bg-[#1C21D1] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#171AAD]"
+          className="shrink-0 rounded-lg bg-brand-primary px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
         >
           Ver todas
         </button>
       </div>
 
-      <div>
+      <div className="max-h-[min(420px,65vh)] overflow-y-auto">
         {isLoading ? (
-          <div className="px-4 py-6 text-center text-sm text-gray-500">
+          <div className="px-4 py-8 text-center text-sm text-gray-500">
             Cargando notificaciones...
           </div>
         ) : notifications.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm text-gray-500">
+          <div className="px-4 py-8 text-center text-sm text-gray-500">
             No hay notificaciones sin leer.
           </div>
         ) : (
@@ -141,12 +119,12 @@ export default function NotificationDropdown({
               onClick={() =>
                 handleNotificationClick(notification)
               }
-              className="flex w-full gap-3 border-t border-gray-300 px-3 py-3 text-left transition-colors hover:bg-gray-50 sm:px-4"
+              className="flex w-full gap-3 border-b border-gray-100 px-4 py-4 text-left transition-colors last:border-b-0 hover:bg-gray-50 sm:px-5"
             >
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#DCE8FF]">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-secondary">
                 <Mail
                   size={18}
-                  className="text-gray-800"
+                  className="text-brand-primary"
                   aria-hidden="true"
                 />
               </div>
@@ -157,21 +135,15 @@ export default function NotificationDropdown({
                     {notification.title}
                   </h3>
 
-                  <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-gray-600">
-                    <Clock
-                      size={13}
-                      aria-hidden="true"
-                    />
-
+                  <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-gray-500">
+                    <Clock size={13} aria-hidden="true" />
                     <span>
-                      {getRelativeTime(
-                        notification.createdAt,
-                      )}
+                      {getRelativeTime(notification.createdAt)}
                     </span>
                   </div>
                 </div>
 
-                <p className="mt-1 break-words text-xs leading-5 text-gray-700">
+                <p className="mt-1 break-words text-xs leading-5 text-gray-600">
                   {notification.message}
                 </p>
               </div>
