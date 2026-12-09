@@ -26,13 +26,19 @@ function footerDataToForm(data: FooterAdminData): FooterForm {
   return {
     address: data.address ?? "",
     email: data.email ?? "",
-    phone: data.phone ?? "",
+    phone: toLocalPhone(data.phone ?? ""),
     facebookUrl: data.facebookUrl ?? "",
     instagramUrl: data.instagramUrl ?? "",
     tiktokUrl: data.tiktokUrl ?? "",
     xUrl: data.xUrl ?? "",
     description: data.description ?? "",
   };
+}
+
+const FOOTER_PHONE_PREFIX = "+503";
+
+function toLocalPhone(value: string) {
+  return value.trim().replace(/^\+503/, "").replace(/\D/g, "");
 }
 
 export default function FooterPage() {
@@ -196,7 +202,9 @@ export default function FooterPage() {
       Object.keys(form) as Array<keyof FooterForm>
     ).forEach((field) => {
       if (form[field] !== savedForm[field]) {
-        changedFields[field] = form[field];
+        const value = form[field];
+        changedFields[field] =
+          field === "phone" && value ? `${FOOTER_PHONE_PREFIX} ${value}` : value;
       }
     });
 
@@ -319,11 +327,12 @@ export default function FooterPage() {
             <FormField
               id="phone"
               label="Teléfono"
+              prefix={FOOTER_PHONE_PREFIX}
               type="tel"
               inputMode="numeric"
               value={form.phone}
               onChange={(value) =>
-                updateField("phone", value.trim().replace(/^\+503/, "").replace(/\D/g, "").slice(0, 8))
+                updateField("phone", toLocalPhone(value).slice(0, 8))
               }
               placeholder="00000000"
               disabled={isLoading || isSaving}
@@ -463,6 +472,7 @@ interface FormFieldProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  prefix?: string;
   type?: string;
   inputMode?: "numeric";
   disabled?: boolean;
@@ -474,6 +484,7 @@ function FormField({
   value,
   onChange,
   placeholder,
+  prefix,
   type = "text",
   inputMode,
   disabled = false,
@@ -487,18 +498,26 @@ function FormField({
         {label}
       </label>
 
-      <input
-        id={id}
-        type={type}
-        inputMode={inputMode}
-        value={value}
-        onChange={(event) =>
-          onChange(event.target.value)
-        }
-        placeholder={placeholder}
-        disabled={disabled}
-        className="h-10 w-full rounded-md border border-[#B7BBC4] bg-white px-3 text-sm text-[#2F2F2F] outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:cursor-not-allowed disabled:bg-[#F7F8FA]"
-      />
+      <div className="relative">
+        {prefix && (
+          <span id={`${id}-prefix`} className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#2F2F2F]">
+            {prefix}
+          </span>
+        )}
+        <input
+          id={id}
+          type={type}
+          inputMode={inputMode}
+          aria-describedby={prefix ? `${id}-prefix` : undefined}
+          value={value}
+          onChange={(event) =>
+            onChange(event.target.value)
+          }
+          placeholder={placeholder}
+          disabled={disabled}
+          className={`h-10 w-full rounded-md border border-[#B7BBC4] bg-white pr-3 text-sm text-[#2F2F2F] outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:cursor-not-allowed disabled:bg-[#F7F8FA] ${prefix ? "pl-14" : "pl-3"}`}
+        />
+      </div>
     </div>
   );
 }
@@ -529,17 +548,17 @@ function SocialField({
         {label}
       </label>
 
-      <input
-        id={id}
-        type="url"
-        value={value}
-        onChange={(event) =>
-          onChange(event.target.value)
-        }
-        placeholder={placeholder}
-        disabled={disabled}
-        className="h-10 w-full rounded-md border border-[#B7BBC4] bg-white px-3 text-sm text-[#2F2F2F] outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:cursor-not-allowed disabled:bg-[#F7F8FA]"
-      />
+        <input
+          id={id}
+          type="url"
+          value={value}
+          onChange={(event) =>
+            onChange(event.target.value)
+          }
+          placeholder={placeholder}
+          disabled={disabled}
+          className="h-10 w-full rounded-md border border-[#B7BBC4] bg-white px-3 text-sm text-[#2F2F2F] outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:cursor-not-allowed disabled:bg-[#F7F8FA]"
+        />
     </div>
   );
 }
