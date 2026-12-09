@@ -17,7 +17,6 @@ import {
   removeFavorite,
 } from "@/services/favorites/favorites.service";
 
-import CartNotification from "@/components/cart/CartNotification";
 import BuyNowVariantModal from "@/components/products/BuyNowVariantModal";
 
 import type {
@@ -217,19 +216,6 @@ export default function ProductCard({
     isUpdatingFavorite,
     setIsUpdatingFavorite,
   ] = useState(false);
-
-  const [cartError, setCartError] =
-    useState("");
-
-  const [cartSuccess, setCartSuccess] =
-    useState("");
-
-  useEffect(() => {
-    if (!cartSuccess) return;
-
-    const timeoutId = window.setTimeout(() => setCartSuccess(""), 3_000);
-    return () => window.clearTimeout(timeoutId);
-  }, [cartSuccess]);
 
   const [
     showBuyNowModal,
@@ -435,12 +421,8 @@ export default function ProductCard({
         }
 
         setFavorite(next);
-      } catch {
-        setCartError(
-          next
-            ? "No se pudo agregar el producto a favoritos. Intenta nuevamente."
-            : "No se pudo quitar el producto de favoritos. Intenta nuevamente.",
-        );
+      } catch (error) {
+        console.error("No se pudo actualizar favoritos.", error);
       } finally {
         setIsUpdatingFavorite(false);
       }
@@ -457,9 +439,6 @@ export default function ProductCard({
     ) {
       return;
     }
-
-    setCartError("");
-    setCartSuccess("");
 
     // Consultar el detalle antes de decidir: el listado puede omitir variantes.
     {
@@ -502,14 +481,9 @@ export default function ProductCard({
         } else {
           setIsAdding(true);
           await addToCart(detailedProduct, detailedVariants[0], 1);
-          setCartSuccess("Producto añadido al carrito correctamente.");
         }
       } catch (error) {
-        setCartError(
-          error instanceof Error
-            ? error.message
-            : "No se pudo cargar el producto.",
-        );
+        console.error("No se pudo agregar el producto al carrito.", error);
       } finally {
         setIsAdding(false);
         setIsLoadingCartProduct(false);
@@ -531,8 +505,6 @@ export default function ProductCard({
       return;
     }
 
-    setCartError("");
-    setCartSuccess("");
     setIsAdding(true);
 
     try {
@@ -544,21 +516,9 @@ export default function ProductCard({
 
       setShowAddToCartModal(false);
 
-      setCartSuccess(
-        "Producto añadido al carrito correctamente.",
-      );
     } catch (error) {
-      /*
-       * Cerramos el modal para que el error
-       * quede visible en la tarjeta.
-       */
       setShowAddToCartModal(false);
-
-      setCartError(
-        error instanceof Error
-          ? error.message
-          : "No se pudo agregar el producto al carrito.",
-      );
+      console.error("No se pudo agregar el producto al carrito.", error);
     } finally {
       setIsAdding(false);
     }
@@ -930,25 +890,6 @@ export default function ProductCard({
             </div>
           )}
 
-          {cartSuccess ? (
-            <CartNotification
-              type="success"
-              message={cartSuccess}
-              onClose={() =>
-                setCartSuccess("")
-              }
-            />
-          ) : null}
-
-          {cartError ? (
-            <CartNotification
-              type="error"
-              message={cartError}
-              onClose={() =>
-                setCartError("")
-              }
-            />
-          ) : null}
         </div>
       </div>
 

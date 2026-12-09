@@ -6,8 +6,8 @@ export const ROUTE_PERMISSIONS: Record<
 > = {
   "/dashboard": "dashboard:read",
   "/productos": "products:read",
-  "/pedidos": "orders:read",
   "/ventas": "orders:read",
+  "/pedidos": "orders:read",
   "/punto-venta": "pos:access",
   "/inventario": "inventory:read",
   "/clientes": "customers:read",

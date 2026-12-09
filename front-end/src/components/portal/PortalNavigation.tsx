@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, ChevronDown, Heart, LogOut, ShoppingCart, Truck, UserRound } from "lucide-react";
+import { Bell, Heart, LogOut, ShoppingCart, Truck, UserRound } from "lucide-react";
 
 const links = [
   { href: "/cuenta", label: "Cuenta", icon: UserRound },
@@ -27,7 +27,6 @@ export function PortalNavigation({ onLogout }: Props) {
   const isActive = (href: string) => href === "/cuenta"
     ? pathname === href
     : pathname === href || pathname.startsWith(`${href}/`);
-  const activeLabel = links.find(({ href }) => isActive(href))?.label ?? "Mi cuenta";
 
   useEffect(() => {
     if (!confirmOpen) return;
@@ -93,14 +92,8 @@ export function PortalNavigation({ onLogout }: Props) {
   );
 
   return (
-    <aside className="self-start lg:sticky lg:top-36 lg:pt-10">
-      <div className="hidden lg:block">{navigation}</div>
-      <details key={pathname} className="rounded-lg border border-[#E1E5ED] bg-white lg:hidden">
-        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-[#4A4A4A]">
-          Mi cuenta · {activeLabel}<ChevronDown className="h-4 w-4" aria-hidden="true" />
-        </summary>
-        <div className="border-t border-[#E1E5ED] p-2">{navigation}</div>
-      </details>
+    <aside className="hidden self-start lg:sticky lg:top-36 lg:block lg:pt-10">
+      {navigation}
 
       {confirmOpen && typeof document !== "undefined" && createPortal((
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4"

@@ -62,6 +62,9 @@ export interface CartItem {
 
 export interface CartContextValue {
   items: CartItem[];
+  cartOpen: boolean;
+  openCart: () => void;
+  closeCart: () => void;
 
   addItem: (
     product: Product,
@@ -95,6 +98,9 @@ export interface CartContextValue {
 type CartProviderProps = {
   children: ReactNode;
 };
+
+const CART_PREVIEW_DURATION_MS = 10_000;
+type CartPanel = { mode: "manual" | "preview" } | null;
 
 interface CartSnapshot {
   items: CartItem[];
@@ -309,6 +315,21 @@ function createOptimisticItem(
 export function CartProvider({
   children,
 }: CartProviderProps) {
+  const [cartPanel, setCartPanel] = useState<CartPanel>(null);
+  const cartOpen = cartPanel !== null;
+  const openCart = useCallback(() => setCartPanel({ mode: "manual" }), []);
+  const closeCart = useCallback(() => setCartPanel(null), []);
+
+  useEffect(() => {
+    if (cartPanel?.mode !== "preview") return;
+
+    const timeout = window.setTimeout(() => {
+      setCartPanel((current) => (current === cartPanel ? null : current));
+    }, CART_PREVIEW_DURATION_MS);
+
+    return () => window.clearTimeout(timeout);
+  }, [cartPanel]);
+
   const [items, setItems] =
     useState<CartItem[]>([]);
 
@@ -933,6 +954,10 @@ export function CartProvider({
                 quantityToAdd,
             }),
         );
+
+        setCartPanel((current) =>
+          current?.mode === "manual" ? current : { mode: "preview" },
+        );
       };
 
       /*
@@ -1172,6 +1197,9 @@ export function CartProvider({
 
       return {
         items,
+        cartOpen,
+        openCart,
+        closeCart,
 
         addItem,
         removeItem,
@@ -1191,6 +1219,9 @@ export function CartProvider({
       };
     }, [
       items,
+      cartOpen,
+      openCart,
+      closeCart,
       subtotal,
       discountTotal,
       total,

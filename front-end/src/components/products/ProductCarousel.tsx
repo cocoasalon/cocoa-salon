@@ -189,7 +189,7 @@ export default function ProductCarousel({
           <div
             key={product.id}
             className={isCarousel
-              ? "min-w-0 flex-[0_0_80%] snap-start sm:flex-[0_0_calc((100%_-_24px)/2)] lg:flex-[0_0_calc((100%_-_72px)/4)]"
+              ? "min-w-0 flex-[0_0_80%] snap-center max-sm:first:ml-[10%] max-sm:last:mr-[10%] sm:flex-[0_0_calc((100%_-_24px)/2)] sm:snap-start lg:flex-[0_0_calc((100%_-_72px)/4)]"
               : "min-w-0"}
           >
             <ProductCard

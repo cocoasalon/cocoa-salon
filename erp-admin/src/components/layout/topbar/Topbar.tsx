@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { Menu } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -255,7 +255,7 @@ async function handleNotificationClick(
 
       case "ORDER":
         router.push(
-          `/pedidos/${notification.referenceId}`,
+          `/ventas/${notification.referenceId}`,
         );
         break;
 

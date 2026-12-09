@@ -125,7 +125,7 @@ export default function VentaDetailPage() {
             {error || "Pedido no encontrado"}
           </p>
           <Link
-            href="/pedidos"
+            href="/ventas"
             className="mt-5 inline-block text-brand-primary underline"
           >
             Volver a Ventas
@@ -152,7 +152,7 @@ export default function VentaDetailPage() {
   return (
     <main className="space-y-6 pb-12 text-[#4A4A4A]">
       <Link
-        href="/pedidos"
+        href="/ventas"
         className="inline-flex items-center gap-2 text-sm text-[#4A4A4A] hover:text-brand-primary"
       >
         <ArrowLeft size={17} /> Regresar

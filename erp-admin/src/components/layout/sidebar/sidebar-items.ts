@@ -6,10 +6,8 @@
   Boxes,
   Users,
   Store,
-  ClipboardList,
   BarChart3,
   Handshake,
-  Bell,
   List,
 } from "lucide-react";
 
@@ -66,13 +64,6 @@ export const sidebarItems: SidebarItemType[] = [
     permission: "pos:access",
   },
   {
-    id: "pedidos",
-    label: "Pedidos",
-    href: "/pedidos",
-    icon: ClipboardList,
-    permission: "orders:read",
-  },
-  {
     id: "ventas",
     label: "Ventas",
     href: "/ventas",
@@ -85,12 +76,6 @@ export const sidebarItems: SidebarItemType[] = [
     href: "/equipo",
     icon: Handshake,
     permission: "users:read",
-  },
-  {
-    id: "notificaciones",
-    label: "Notificaciones",
-    href: "/notificaciones",
-    icon: Bell,
   },
   {
     id: "contenido",

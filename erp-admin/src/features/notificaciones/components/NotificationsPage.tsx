@@ -676,7 +676,7 @@ const handleNotificationClick = async (
 
       case "ORDER":
         router.push(
-          `/pedidos/${notification.referenceId}`,
+          `/ventas/${notification.referenceId}`,
         );
         break;
 
@@ -737,7 +737,7 @@ const handleNotificationClick = async (
             loadPendingOrders
           }
           onViewDetails={() =>
-            router.push("/pedidos")
+            router.push("/ventas")
           }
           accentColor="blue"
         />
