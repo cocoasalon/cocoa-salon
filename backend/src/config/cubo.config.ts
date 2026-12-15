@@ -6,6 +6,8 @@ export interface CuboConfig {
   apiKey: string;
   returnUrl: string;
   timeoutMs: number;
+  allowedHosts?: string[];
+  stalePaymentThresholdMinutes?: number;
 }
 
 export const CUBO_DEFAULT_TIMEOUT_MS = 8000;
@@ -150,9 +152,39 @@ export function validateCuboApiUrl(
   return parsed.origin;
 }
 
+export function parseCuboAllowedHosts(raw?: unknown): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return [];
+  }
+  return raw
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isHostAllowedByCuboAllowlist(
+  hostname: string,
+  allowedHosts: string[] = [],
+  nodeEnv: string = process.env.NODE_ENV || 'development',
+): boolean {
+  const normalized = (hostname || '').trim().toLowerCase();
+  if (!normalized) return false;
+  if (
+    nodeEnv === 'test' &&
+    (normalized === 'localhost' || normalized === '127.0.0.1')
+  ) {
+    return true;
+  }
+  if (OFFICIAL_CUBO_HOST_REGEX.test(normalized)) {
+    return true;
+  }
+  return allowedHosts.includes(normalized);
+}
+
 export function validateCuboReturnUrl(
   rawUrl: string,
   nodeEnv: string = process.env.NODE_ENV || 'development',
+  allowedHosts: string[] = parseCuboAllowedHosts(process.env.CUBO_ALLOWED_HOSTS),
 ): string {
   const parsed = assertSafeUrlStructure(rawUrl, 'CUBO_RETURN_URL');
 
@@ -164,6 +196,16 @@ export function validateCuboReturnUrl(
   if (parsed.protocol !== 'https:' && !isTestLocalhost) {
     throw new Error(
       'CUBO_RETURN_URL debe usar esquema https: obligatorio (http://localhost permitido solo en NODE_ENV=test).',
+    );
+  }
+
+  if (
+    allowedHosts.length > 0 &&
+    !isTestLocalhost &&
+    !allowedHosts.includes(parsed.hostname.toLowerCase())
+  ) {
+    throw new Error(
+      'CUBO_RETURN_URL debe pertenecer a un host autorizado en CUBO_ALLOWED_HOSTS.',
     );
   }
 
@@ -221,12 +263,20 @@ export const cuboConfig = registerAs('cubo', (): CuboConfig => {
   const rawApiUrl = (process.env.CUBO_API_URL || '').trim();
   const rawApiKey = (process.env.CUBO_API_KEY || '').trim();
   const rawReturnUrl = (process.env.CUBO_RETURN_URL || '').trim();
+  const allowedHosts = parseCuboAllowedHosts(process.env.CUBO_ALLOWED_HOSTS);
+  const rawThreshold = Number(process.env.CUBO_STALE_PAYMENT_THRESHOLD_MINUTES);
+  const stalePaymentThresholdMinutes =
+    Number.isInteger(rawThreshold) && rawThreshold >= 1 ? rawThreshold : 30;
 
   return {
     enabled,
     apiUrl: rawApiUrl ? validateCuboApiUrl(rawApiUrl, nodeEnv) : '',
     apiKey: rawApiKey,
-    returnUrl: rawReturnUrl ? validateCuboReturnUrl(rawReturnUrl, nodeEnv) : '',
+    returnUrl: rawReturnUrl
+      ? validateCuboReturnUrl(rawReturnUrl, nodeEnv, allowedHosts)
+      : '',
     timeoutMs,
+    allowedHosts,
+    stalePaymentThresholdMinutes,
   };
 });

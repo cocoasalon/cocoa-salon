@@ -26,6 +26,7 @@ import {
 } from '../../interfaces/payment-completion.interface';
 import type { PaymentCompletionPort } from '../../interfaces/payment-completion.interface';
 import type { PaymentReceiptService } from '../../payment-receipt.service';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import { NormalizedCuboTransaction } from './cubo-transaction-normalizer';
 
 export interface ConfirmAuthorizedPaymentInput {
@@ -55,6 +56,8 @@ export class CuboPaymentConfirmationService {
     @Optional()
     @Inject(PAYMENT_COMPLETION_PORT)
     completionPort?: PaymentCompletionPort,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {
     this.completionPort = completionPort;
   }
@@ -167,6 +170,7 @@ export class CuboPaymentConfirmationService {
           event.processedAt = event.processedAt ?? new Date();
           await tx.save(PaymentEvent, event);
         }
+        this.telemetry?.recordAlreadyApplied(correlationId || order.id);
         return {
           outcome: 'ALREADY_APPROVED',
           idempotent: true,
