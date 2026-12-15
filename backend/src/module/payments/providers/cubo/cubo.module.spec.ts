@@ -1,6 +1,7 @@
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { cuboConfig, validateCuboEnvConfig } from '../../../../config/cubo.config';
 import { Order } from '../../../orders/entities/order.entity';
 import { CuboProviderService } from '../../cubo-provider.service';
@@ -82,6 +83,8 @@ describe('BE-CUBO-10: Integración Modular CuboModule / PaymentsModule y Base de
         },
       ],
     })
+      .overrideProvider(DataSource)
+      .useValue({})
       .overrideProvider(getRepositoryToken(Order))
       .useValue({})
       .overrideProvider(getRepositoryToken(Payment))

@@ -1,4 +1,4 @@
-import { Injectable, Module } from '@nestjs/common';
+import { Injectable, Module, OnModuleInit, Optional } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { Order } from '../orders/entities/order.entity';
@@ -14,6 +14,7 @@ import {
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { CuboModule } from './providers/cubo/cubo.module';
+import { CuboPaymentConfirmationService } from './providers/cubo/cubo-payment-confirmation.service';
 
 @Injectable()
 export class PaymentCompletionDispatcher implements PaymentCompletionPort {
@@ -59,4 +60,14 @@ export class PaymentCompletionDispatcher implements PaymentCompletionPort {
     PAYMENT_COMPLETION_PORT,
   ],
 })
-export class PaymentsModule {}
+export class PaymentsModule implements OnModuleInit {
+  constructor(
+    private readonly dispatcher: PaymentCompletionDispatcher,
+    @Optional()
+    private readonly cuboConfirmationService?: CuboPaymentConfirmationService,
+  ) {}
+
+  onModuleInit(): void {
+    this.cuboConfirmationService?.setCompletionPort(this.dispatcher);
+  }
+}

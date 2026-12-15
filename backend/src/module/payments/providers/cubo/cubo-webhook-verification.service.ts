@@ -14,6 +14,7 @@ import {
 import { PaymentEvent } from '../../entities/payment-event.entity';
 import { Payment } from '../../entities/payment.entity';
 import { PaymentMethod } from '../../enums/payment-method.enum';
+import { CuboPaymentConfirmationService } from './cubo-payment-confirmation.service';
 import { CuboService } from './cubo.service';
 
 export const CUBO_BACKOFF_SLEEP = Symbol('CUBO_BACKOFF_SLEEP');
@@ -53,6 +54,8 @@ export class CuboWebhookVerificationService {
     @InjectRepository(Payment)
     private readonly paymentRepository: Repository<Payment>,
     private readonly cuboService: CuboService,
+    @Optional()
+    private readonly confirmationService?: CuboPaymentConfirmationService,
     @Optional()
     @Inject(CUBO_BACKOFF_SLEEP)
     private readonly sleepFn?: (ms: number) => Promise<void>,
@@ -215,8 +218,27 @@ export class CuboWebhookVerificationService {
         return this.markDiscrepancy(event, attempt, 'DUPLICATE_REFERENCE_ID');
       }
 
-      event.status = 'VERIFIED_APPROVED';
-      await this.eventRepository.save(event);
+      if (this.confirmationService) {
+        const confirmation =
+          await this.confirmationService.confirmAuthorizedPayment({
+            normalized,
+            event,
+            correlationId: event.eventKey,
+          });
+        if (confirmation.outcome === 'REVIEW_REQUIRED') {
+          return {
+            outcome: 'DISCREPANCY_REVIEW',
+            verified: false,
+            attemptId: attempt.id,
+            paymentId: attempt.paymentId,
+            orderId: payment.orderId,
+            reason: confirmation.reason,
+          };
+        }
+      } else {
+        event.status = 'VERIFIED_APPROVED';
+        await this.eventRepository.save(event);
+      }
 
       return {
         outcome: 'VERIFIED_APPROVED',
