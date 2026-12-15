@@ -32,7 +32,10 @@ import { OrderStateMachineService, OrderSideEffect } from './services/order-stat
 import { OrderCancellationCoordinatorService } from './services/order-cancellation-coordinator.service';
 import { OrderEventsPublisherService } from './services/order-events-publisher.service';
 import { OrderOutboxService } from './services/order-outbox.service';
-import { ORDER_STATUS_CHANGED } from './constants/order-events.constants';
+import {
+  ORDER_RECEIVED_PENDING_PAYMENT,
+  ORDER_STATUS_CHANGED,
+} from './constants/order-events.constants';
 import { InventoryEventsPublisherService } from '../inventory/services/inventory-events-publisher.service';
 import { InventoryStockEvent } from '../inventory/events/inventory-stock.event';
 import { TECHNICAL_NOTIFICATION_EVENTS } from '../notifications/constants/technical-events.constant';
@@ -150,6 +153,68 @@ export class OrdersService {
     return this.cancellationCoordinator ?? new OrderCancellationCoordinatorService();
   }
 
+  private resolveErpPaymentProjection(
+    order: Order,
+    payment?: Payment | null,
+    hasUncertainAttempt = false,
+  ): {
+    isConfirmedSale: boolean;
+    erpPaymentState:
+      | 'PAID'
+      | 'PENDING_PAYMENT'
+      | 'IN_REVIEW'
+      | 'REFUND_PENDING'
+      | 'REFUNDED'
+      | 'REFUND_FAILED'
+      | 'VOIDED';
+  } {
+    const isCubo =
+      payment?.paymentMethod === PaymentMethod.CUBO ||
+      payment?.provider === PaymentProvider.CUBO;
+
+    if (!payment) {
+      return {
+        isConfirmedSale:
+          order.status !== OrderStatus.CANCELLED &&
+          order.status !== OrderStatus.NEW,
+        erpPaymentState: 'PENDING_PAYMENT',
+      };
+    }
+
+    if (payment.status === PaymentStatus.APPROVED) {
+      return { isConfirmedSale: true, erpPaymentState: 'PAID' };
+    }
+    if (payment.status === PaymentStatus.REFUND_PENDING) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUND_PENDING' };
+    }
+    if (payment.status === PaymentStatus.REFUNDED) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUNDED' };
+    }
+    if (payment.status === PaymentStatus.REFUND_FAILED) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUND_FAILED' };
+    }
+    if (
+      payment.status === PaymentStatus.CANCELLED ||
+      payment.status === PaymentStatus.FAILED
+    ) {
+      return { isConfirmedSale: false, erpPaymentState: 'VOIDED' };
+    }
+
+    if (isCubo) {
+      return {
+        isConfirmedSale: false,
+        erpPaymentState: hasUncertainAttempt ? 'IN_REVIEW' : 'PENDING_PAYMENT',
+      };
+    }
+
+    return {
+      isConfirmedSale:
+        order.status !== OrderStatus.CANCELLED &&
+        order.status !== OrderStatus.NEW,
+      erpPaymentState: 'PENDING_PAYMENT',
+    };
+  }
+
   async findAllForAdmin(query: FindAdminOrdersQueryDto) {
     const page = query.page || 1;
     const limit = query.limit || 10;
@@ -191,6 +256,31 @@ export class OrdersService {
     const paymentByOrder = new Map(
       payments.map((payment) => [payment.orderId, payment]),
     );
+    const uncertainPaymentIds = new Set<string>();
+    const cuboPaymentIds = payments
+      .filter(
+        (p) =>
+          p.paymentMethod === PaymentMethod.CUBO ||
+          p.provider === PaymentProvider.CUBO,
+      )
+      .map((p) => p.id);
+    if (cuboPaymentIds.length > 0) {
+      try {
+        const uncertainAttempts = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .find({
+            where: {
+              paymentId: In(cuboPaymentIds),
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        for (const att of uncertainAttempts || []) {
+          uncertainPaymentIds.add(att.paymentId);
+        }
+      } catch {
+        // Compatibilidad con mocks sin repositorio PaymentAttempt
+      }
+    }
 
     const statusCounts = await this.orderRepository
       .createQueryBuilder('order')
@@ -205,28 +295,53 @@ export class OrdersService {
     return {
       success: true,
       data: {
-        items: orders.map((order) => ({
-          id: order.id,
-          orderNumber: order.orderNumber,
-          customerName:
-            order.customerName || order.guestCustomer?.name || 'Cliente',
-          customerEmail:
-            order.customerEmail || order.guestCustomer?.email || null,
-          createdAt: order.createdAt,
-          total: order.totalAmount,
-          deliveryType: order.delivery?.deliveryType || order.deliveryMethod,
-          status: order.status,
-          customerType: order.customerId ? 'REGISTERED' : 'GUEST',
-        legalAcceptances: order.contactSnapshot?.legalAcceptances || [],
-          paymentMethod: paymentByOrder.get(order.id)?.paymentMethod || null,
-          paymentStatus: paymentByOrder.get(order.id)?.status || null,
-        })),
+        items: orders.map((order) => {
+          const payment = paymentByOrder.get(order.id) || null;
+          const projection = this.resolveErpPaymentProjection(
+            order,
+            payment,
+            payment ? uncertainPaymentIds.has(payment.id) : false,
+          );
+          return {
+            id: order.id,
+            orderNumber: order.orderNumber,
+            customerName:
+              order.customerName || order.guestCustomer?.name || 'Cliente',
+            customerEmail:
+              order.customerEmail || order.guestCustomer?.email || null,
+            createdAt: order.createdAt,
+            total: order.totalAmount,
+            deliveryType: order.delivery?.deliveryType || order.deliveryMethod,
+            status: order.status,
+            customerType: order.customerId ? 'REGISTERED' : 'GUEST',
+            legalAcceptances: order.contactSnapshot?.legalAcceptances || [],
+            paymentMethod: payment?.paymentMethod || null,
+            paymentStatus: payment?.status || null,
+            isConfirmedSale: projection.isConfirmedSale,
+            erpPaymentState: projection.erpPaymentState,
+          };
+        }),
         summary: {
           newOrders: counts[OrderStatus.NEW] || 0,
           inProcess:
             (counts[OrderStatus.PENDING] || 0) +
             (counts[OrderStatus.READY_FOR_PICKUP] || 0),
           onRoute: counts[OrderStatus.ON_ROUTE] || 0,
+          pendingCuboPayment: orders.filter((order) => {
+            const p = paymentByOrder.get(order.id);
+            return (
+              (p?.paymentMethod === PaymentMethod.CUBO ||
+                p?.provider === PaymentProvider.CUBO) &&
+              p?.status === PaymentStatus.PENDING
+            );
+          }).length,
+          confirmedSales: orders.filter(
+            (order) =>
+              this.resolveErpPaymentProjection(
+                order,
+                paymentByOrder.get(order.id) || null,
+              ).isConfirmedSale,
+          ).length,
         },
         meta: {
           page,
@@ -288,12 +403,40 @@ export class OrdersService {
         );
     }
 
+    let hasUncertainAttempt = false;
+    if (
+      payment &&
+      (payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO)
+    ) {
+      try {
+        const uncertain = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .findOne({
+            where: {
+              paymentId: payment.id,
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        hasUncertainAttempt = Boolean(uncertain);
+      } catch {
+        hasUncertainAttempt = false;
+      }
+    }
+    const erpProjection = this.resolveErpPaymentProjection(
+      order,
+      payment,
+      hasUncertainAttempt,
+    );
+
     return {
       success: true,
       data: {
         ...order,
         guestOrderAccessTokenHash: undefined,
         customerType: order.customerId ? 'REGISTERED' : 'GUEST',
+        isConfirmedSale: erpProjection.isConfirmedSale,
+        erpPaymentState: erpProjection.erpPaymentState,
         legalAcceptances,
         buyer: {
           fullName:
@@ -306,6 +449,7 @@ export class OrdersService {
         payment: payment
           ? {
               method: payment.paymentMethod,
+              provider: payment.provider || null,
               status: payment.status,
               amount: payment.amount,
               cardLastFour: payment.cardLastFour || null,
@@ -1792,6 +1936,23 @@ export class OrdersService {
         // K. En creación pendiente CUBO se conservan los CartItem intactos hasta confirmación autoritativa
 
         // L. En creación pendiente CUBO NO se incrementan métricas de gasto/órdenes pagadas del Customer ni se aprueba pago
+        if (this.outboxService) {
+          await this.outboxService.enqueue(tx, {
+            aggregateId: savedOrder.id,
+            eventType: ORDER_RECEIVED_PENDING_PAYMENT,
+            deduplicationKey: `${savedOrder.id}:${ORDER_RECEIVED_PENDING_PAYMENT}`,
+            correlationId: checkoutCorrelationId ?? null,
+            payload: {
+              eventId: crypto.randomUUID(),
+              orderId: savedOrder.id,
+              orderNumber: savedOrder.orderNumber,
+              customerId: savedOrder.customerId ?? null,
+              status: OrderStatus.NEW,
+              totalAmount: savedOrder.totalAmount,
+              currency: 'USD',
+            },
+          });
+        }
 
         if (rawGuestAccessToken) {
           (savedOrder as any).guestOrderAccessToken = rawGuestAccessToken;
@@ -3875,13 +4036,38 @@ export class OrdersService {
       financialStatus = 'UNPAID';
     }
 
+    const isCuboPayment =
+      payment?.paymentMethod === PaymentMethod.CUBO ||
+      payment?.provider === PaymentProvider.CUBO;
+    let hasUncertainAttempt = false;
+    if (isCuboPayment && payment && payment.status === PaymentStatus.PENDING) {
+      try {
+        const uncertain = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .findOne({
+            where: {
+              paymentId: payment.id,
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        hasUncertainAttempt = Boolean(uncertain);
+      } catch {
+        hasUncertainAttempt = false;
+      }
+    }
+
     let stockStatus: 'RESTORED' | 'RESERVED' | 'DEDUCTED' | 'DELIVERED' =
       'DEDUCTED';
     if (order.status === OrderStatus.CANCELLED) {
       stockStatus = 'RESTORED';
     } else if (order.status === OrderStatus.DELIVERED) {
       stockStatus = 'DELIVERED';
-    } else if (order.status === OrderStatus.PENDING && !payment) {
+    } else if (
+      (order.status === OrderStatus.PENDING && !payment) ||
+      (isCuboPayment &&
+        order.status === OrderStatus.NEW &&
+        payment?.status === PaymentStatus.PENDING)
+    ) {
       stockStatus = 'RESERVED';
     } else {
       stockStatus = 'DEDUCTED';
@@ -3889,10 +4075,16 @@ export class OrdersService {
 
     const requiresOperationalIntervention =
       payment?.status === PaymentStatus.REFUND_FAILED ||
+      hasUncertainAttempt ||
       (order.status === OrderStatus.CANCELLED &&
         payment?.status === PaymentStatus.APPROVED);
 
     let summary = `Orden ${order.orderNumber} en estado ${order.status}.`;
+    if (isCuboPayment && payment?.status === PaymentStatus.PENDING) {
+      summary = hasUncertainAttempt
+        ? `Orden ${order.orderNumber} con pago Cubo en revisión (IN_REVIEW).`
+        : `Orden ${order.orderNumber} recibida pendiente de pago Cubo.`;
+    }
     if (order.status === OrderStatus.CANCELLED) {
       if (payment?.status === PaymentStatus.REFUND_FAILED) {
         summary = `Pedido cancelado y stock restablecido, pero el reembolso financiero falló (${payment.refundFailedReason || 'Error pasarela'}). Requiere intervención operativa.`;

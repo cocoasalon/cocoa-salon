@@ -281,7 +281,7 @@ describe('BE-CUBO-18: Confirmación atómica del pago y consumo del inventario',
     expect(harness.state.order.status).toBe(OrderStatus.PENDING);
     expect(harness.state.histories).toHaveLength(1);
     expect(harness.state.event.status).toBe('PROCESSED');
-    expect(harness.state.outboxEvents).toHaveLength(1);
+    expect(harness.state.outboxEvents).toHaveLength(2);
   });
 
   it('hace rollback completo si falla el outbox después de actualizar Payment y consumir inventario', async () => {
@@ -344,6 +344,6 @@ describe('BE-CUBO-18: Confirmación atómica del pago y consumo del inventario',
     expect(harness.consumeSpy).toHaveBeenCalledTimes(1);
     expect(harness.state.inventory.stock).toBe(8);
     expect(harness.state.inventoryDetail.stock).toBe(8);
-    expect(harness.state.outboxEvents).toHaveLength(1);
+    expect(harness.state.outboxEvents).toHaveLength(2);
   });
 });

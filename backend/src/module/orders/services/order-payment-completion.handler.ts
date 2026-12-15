@@ -10,7 +10,17 @@ import {
   PaymentCompletionPort,
 } from '../../payments/interfaces/payment-completion.interface';
 import { PaymentCompletionDispatcher } from '../../payments/payments.module';
-import { ORDER_STATUS_CHANGED } from '../constants/order-events.constants';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../../payments/entities/payment-attempt.entity';
+import { Payment } from '../../payments/entities/payment.entity';
+import { PaymentStatus } from '../../payments/enums/payment-status.enum';
+import {
+  ORDER_PAYMENT_APPROVED,
+  ORDER_PAYMENT_REJECTED,
+  ORDER_STATUS_CHANGED,
+} from '../constants/order-events.constants';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { Order } from '../entities/order.entity';
 import { CheckoutSource } from '../enums/checkout-source.enum';
@@ -46,16 +56,61 @@ export class OrderPaymentCompletionHandler
       `order_payment_completion_received orderId=${event.orderId} attemptId=${event.attemptId} status=${event.status}`,
     );
 
-    if (
-      event.status === 'REJECTED' &&
-      event.reason === 'EXPIRED' &&
-      event.manager
-    ) {
-      await this.inventoryCoordinator?.releaseOrderReservations(
-        event.orderId,
-        event.manager,
-        event.correlationId,
-      );
+    if (event.status === 'REJECTED' && event.manager) {
+      if (event.reason === 'EXPIRED') {
+        await this.inventoryCoordinator?.releaseOrderReservations(
+          event.orderId,
+          event.manager,
+          event.correlationId,
+        );
+      }
+
+      if (this.outboxService) {
+        const tx = event.manager;
+        const payment =
+          typeof tx.findOne === 'function'
+            ? await tx.findOne(Payment, { where: { orderId: event.orderId } })
+            : null;
+        const order =
+          typeof tx.findOne === 'function'
+            ? await tx.findOne(Order, { where: { id: event.orderId } })
+            : null;
+
+        // Supresión de rechazo atrasado si el pago ya fue aprobado o existe un intento más reciente activo/pendiente/exitoso
+        let suppressRejection = payment?.status === PaymentStatus.APPROVED;
+        if (!suppressRejection && payment && typeof tx.find === 'function') {
+          const attempts = await tx.find(PaymentAttempt, {
+            where: { paymentId: payment.id },
+          });
+          suppressRejection = (attempts || []).some(
+            (att) =>
+              att.id !== event.attemptId &&
+              (att.status === PaymentAttemptStatus.ACTIVE ||
+                att.status === PaymentAttemptStatus.PENDING ||
+                att.status === PaymentAttemptStatus.SUCCEEDED),
+          );
+        }
+
+        if (!suppressRejection && order) {
+          await this.outboxService.enqueue(tx, {
+            aggregateId: order.id,
+            eventType: ORDER_PAYMENT_REJECTED,
+            deduplicationKey: `${order.id}:${ORDER_PAYMENT_REJECTED}:${event.attemptId}`,
+            correlationId: event.correlationId ?? null,
+            payload: {
+              eventId: crypto.randomUUID(),
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              customerId: order.customerId ?? null,
+              attemptId: event.attemptId,
+              status: order.status,
+              reason: event.reason || 'REJECTED',
+              totalAmount: order.totalAmount,
+              currency: 'USD',
+            },
+          });
+        }
+      }
       return;
     }
 
@@ -133,6 +188,21 @@ export class OrderPaymentCompletionHandler
             newStatus: OrderStatus.PENDING,
             changedById: null,
             changedAt: new Date(),
+          },
+        });
+        await this.outboxService.enqueue(tx, {
+          aggregateId: order.id,
+          eventType: ORDER_PAYMENT_APPROVED,
+          deduplicationKey: `${order.id}:${ORDER_PAYMENT_APPROVED}`,
+          correlationId: event.correlationId ?? null,
+          payload: {
+            eventId: crypto.randomUUID(),
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            customerId: order.customerId ?? null,
+            status: OrderStatus.PENDING,
+            totalAmount: order.totalAmount,
+            currency: 'USD',
           },
         });
       }
