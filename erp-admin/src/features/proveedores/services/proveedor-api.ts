@@ -10,15 +10,28 @@ function normalizeErrorPayload(value: unknown): ApiErrorPayload | null {
     return null;
   }
 
+  const source = isRecord(value.error) ? value.error : value;
   const message =
-    typeof value.message === "string" ||
-    (Array.isArray(value.message) &&
-      value.message.every((item) => typeof item === "string"))
-      ? value.message
+    typeof source.message === "string" ||
+    (Array.isArray(source.message) &&
+      source.message.every((item) => typeof item === "string"))
+      ? source.message
       : undefined;
+  const details = Array.isArray(source.details)
+    ? source.details.flatMap((detail) =>
+        isRecord(detail) &&
+        typeof detail.field === "string" &&
+        Array.isArray(detail.errors) &&
+        detail.errors.every((error) => typeof error === "string")
+          ? [{ field: detail.field, errors: detail.errors as string[] }]
+          : [],
+      )
+    : undefined;
 
   return {
-    ...(message ? { message } : {}),
+    ...(message !== undefined ? { message } : {}),
+    ...(typeof source.code === "string" ? { code: source.code } : {}),
+    ...(details !== undefined ? { details } : {}),
     ...(typeof value.error === "string"
       ? { error: value.error }
       : {}),

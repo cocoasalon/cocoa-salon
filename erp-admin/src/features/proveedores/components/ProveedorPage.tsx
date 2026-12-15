@@ -8,19 +8,13 @@ import NoSearchResults from "@/components/ui/NoSearchResults";
 import LoadingState from "@/components/ui/LoadingState";
 import { Modal } from "@/components/ui/Modal";
 import ModalSuccess from "@/components/ui/ModalSuccess";
-import Input from "@/components/ui/Input";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useCreateProveedor } from "@/features/proveedores/hooks/useCreateProveedor";
 import { useUpdateProveedor } from "@/features/proveedores/hooks/useUpdateProveedor";
 import { Inbox, Pencil, Trash2, TriangleAlert } from "lucide-react";
 import { useDeleteProveedor } from "@/features/proveedores/hooks/useDeleteProveedor";
 import type { Proveedor } from "@/features/proveedores/types/proveedor.types";
 
-import {
-  supplierSchema,
-  type SupplierForm,
-} from "@/features/proveedores/schemas/supplierSchema";
+import { ProveedorForm } from "./ProveedorForm";
 
 
 
@@ -29,7 +23,7 @@ import Image from "next/image";
 import ErrorIcon from "@/assets/images/adver.png";
 import SearchEmptyIcon from "@/assets/images/lupa.png";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 
 import { SearchBar } from "@/components/ui/SearchBar";
@@ -51,18 +45,7 @@ export default function ProveedorPage() {
     useState<Proveedor | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
   const [openDeleteModal, setOpenDeleteModal] = useState(false);
-  const {
-  register: registerEdit,
-  handleSubmit: handleSubmitEdit,
-  reset,
-  setError: setEditError,
-  formState: {
-    errors: editErrors,
-  },
-} = useForm<SupplierForm>({
-  resolver: zodResolver(supplierSchema),
-  mode: "onChange",
-});
+  const savingProviderRef = useRef(false);
 function formatPhone(phone: string) {
   const digits = phone.replace(/\D/g, "");
 
@@ -78,60 +61,24 @@ function formatPhone(phone: string) {
   return `+503 ${local.slice(0, 4)}-${local.slice(4)}`;
 }
 
-function getLocalPhone(phone: string) {
-  const digits = phone.replace(/\D/g, "");
 
-  return digits.startsWith("503")
-    ? digits.slice(3, 11)
-    : digits.slice(0, 8);
-}
+  const handleEdit = (provider: Proveedor) => {
+    setSelectedProvider(provider);
+    setOpenEditModal(true);
+  };
 
- const handleEdit = (provider: Proveedor) => {
-  setSelectedProvider(provider);
+  const handleDelete = (provider: Proveedor) => {
+    setSelectedProvider(provider);
+    setOpenDeleteModal(true);
+  };
 
-  reset({
-    companyName: provider.provider,
-    phone: getLocalPhone(provider.phone),
-  });
-
-  setOpenEditModal(true);
-};
-
-const handleDelete = (provider: Proveedor) => {
-  setSelectedProvider(provider);
-  setOpenDeleteModal(true);
-};
-
-  const {
-  register,
-  handleSubmit,
-  reset: resetCreate,
-  setError: setCreateError,
-  formState: { errors, isValid },
-} = useForm<SupplierForm>({
-  resolver: zodResolver(supplierSchema),
-  mode: "onChange",
-  defaultValues: {
-    companyName: "",
-    phone: "",
-  },
-});
-
-const openCreateProviderModal = () => {
-  resetCreate({
-    companyName: "",
-    phone: "",
-  });
-  setOpenModal(true);
-};
-
-const closeCreateProviderModal = () => {
-  resetCreate({
-    companyName: "",
-    phone: "",
-  });
-  setOpenModal(false);
-};
+  const openCreateProviderModal = () => setOpenModal(true);
+  const closeCreateProviderModal = () => {
+    if (!savingProviderRef.current) setOpenModal(false);
+  };
+  const closeEditProviderModal = () => {
+    if (!savingProviderRef.current) setOpenEditModal(false);
+  };
 
 const {
   create,
@@ -315,106 +262,24 @@ const {
 >
   
 
- <form
-  onSubmit={handleSubmit(async (data) => {
-    try {
-      const response = await create(data);
-
-      if (response.status === 201) {
+ <ProveedorForm
+    loading={creatingProvider}
+    onCancel={closeCreateProviderModal}
+    onSubmit={async (data) => {
+      if (savingProviderRef.current) return;
+      savingProviderRef.current = true;
+      try {
+        const response = await create(data);
+        if (response.status !== 201) throw new Error("No se pudo guardar el proveedor.");
         await refresh();
-
         setSuccessMessage("¡Proveedor agregado con éxito!");
-        resetCreate({
-          companyName: "",
-          phone: "",
-        });
         setOpenModal(false);
         setOpenSuccess(true);
+      } finally {
+        savingProviderRef.current = false;
       }
-    } catch (requestError) {
-      const message =
-        requestError instanceof Error
-          ? requestError.message
-          : "No se pudo guardar el proveedor.";
-
-      if (message.toLowerCase().includes("phone")) {
-        setCreateError("phone", {
-          type: "server",
-          message: "El número de teléfono no es válido.",
-        });
-      } else {
-        setCreateError("companyName", {
-          type: "server",
-          message,
-        });
-      }
-    }
-  })}
-  className="flex flex-col"
->
-    <p className="mb-8 text-[18px] text-gray-600">
-      Registra un nuevo proveedor para gestionar tus productos.
-    </p>
-
-    <div className="flex max-w-[496px] flex-col gap-7">
-      <Input
-        label="Nombre de empresa"
-        required
-        error={Boolean(errors.companyName)}
-        errorMessage={errors.companyName?.message}
-        {...register("companyName")}
-      />
-
-      <Input
-        label="Teléfono"
-        required
-        inputMode="numeric"
-        autoComplete="tel-national"
-        maxLength={8}
-        placeholder="Ej. 75943334"
-        error={Boolean(errors.phone)}
-        errorMessage={errors.phone?.message}
-        {...register("phone")}
-        onInput={(event) => {
-          event.currentTarget.value = event.currentTarget.value
-            .replace(/\D/g, "")
-            .slice(0, 8);
-        }}
-      />
-    </div>
-
-    <div className="mt-12 flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-8">
-  <button
-    type="button"
-    onClick={closeCreateProviderModal}
-    className="h-12 w-full rounded-md border border-brand-primary px-6 text-brand-primary transition hover:bg-brand-primary hover:text-white sm:w-[206px]"
-  >
-    Cancelar
-  </button>
-
- <button
-  type="submit"
-  disabled={creatingProvider}
-  className={`
-    h-12
-    w-full
-    sm:w-[266px]
-    rounded-md
-    px-6
-    py-2
-    text-white
-    transition
-    ${
-      isValid
-        ? "bg-brand-primary hover:bg-brand-primary-hover"
-        : "cursor-not-allowed bg-gray-400"
-    }
-  `}
->
-  {creatingProvider ? "Guardando..." : "Guardar proveedor"}
-</button>
-</div>
-  </form>
+    }}
+  />
 </Modal>
 
 <ModalSuccess
@@ -426,98 +291,27 @@ const {
 <Modal
   isOpen={openEditModal}
   title="Editar proveedor"
-  onClose={() => setOpenEditModal(false)}
+  onClose={closeEditProviderModal}
 >
-  <form
-  onSubmit={handleSubmitEdit(async (data) => {
-    if (!selectedProvider) return;
-
-    try {
-      const response = await update(selectedProvider.id, data);
-
-      if (response.status === 200) {
+  {selectedProvider && <ProveedorForm
+    provider={selectedProvider}
+    loading={updatingProvider}
+    onCancel={closeEditProviderModal}
+    onSubmit={async (data) => {
+      if (savingProviderRef.current) return;
+      savingProviderRef.current = true;
+      try {
+        const response = await update(selectedProvider.id, data);
+        if (response.status !== 200) throw new Error("No se pudo actualizar el proveedor.");
         await refresh();
-
         setSuccessMessage("¡Información actualizada correctamente!");
         setOpenEditModal(false);
         setOpenSuccess(true);
+      } finally {
+        savingProviderRef.current = false;
       }
-    } catch (requestError) {
-      const message =
-        requestError instanceof Error
-          ? requestError.message
-          : "No se pudo actualizar el proveedor.";
-
-      if (message.toLowerCase().includes("phone")) {
-        setEditError("phone", {
-          type: "server",
-          message: "El número de teléfono no es válido.",
-        });
-      } else {
-        setEditError("companyName", {
-          type: "server",
-          message,
-        });
-      }
-    }
-  })}
->
-
-  <Input
-  label="Nombre de empresa"
-  required
-  error={Boolean(editErrors.companyName)}
-  errorMessage={editErrors.companyName?.message}
-  {...registerEdit("companyName")}
-/>
-
-<Input
-  label="Teléfono"
-  required
-  inputMode="numeric"
-  autoComplete="tel-national"
-  maxLength={8}
-  placeholder="Ej. 75943334"
-  error={Boolean(editErrors.phone)}
-  errorMessage={editErrors.phone?.message}
-  {...registerEdit("phone")}
-  onInput={(event) => {
-    event.currentTarget.value = event.currentTarget.value
-      .replace(/\D/g, "")
-      .slice(0, 8);
-  }}
-/>
-
-  <div className="mt-8 flex items-center gap-4">
-    <button
-      type="button"
-      onClick={() => setOpenEditModal(false)}
-      className="min-w-[120px] rounded-md border border-brand-primary px-6 py-2 text-brand-primary transition hover:bg-brand-primary hover:text-white"
-    >
-      Cancelar
-    </button>
-
-    <button
-  type="submit"
-  disabled={updatingProvider}
-  className={`
-    min-w-[180px]
-    rounded-md
-    px-6
-    py-2
-    text-white
-    transition
-    ${
-  updatingProvider
-    ? "cursor-not-allowed bg-gray-400"
-    : "bg-brand-primary hover:bg-brand-primary-hover"
-    }
-  `}
->
- {updatingProvider ? "Guardando..." : "Guardar proveedor"}
-</button>
-  </div>
-</form>
+    }}
+  />}
 </Modal>
 <Modal
   isOpen={openDeleteModal}
