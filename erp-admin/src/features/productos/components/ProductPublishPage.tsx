@@ -37,6 +37,7 @@ import type {
 
 
 export default function PublicarProductoPage() {
+  const [inventoryRefreshKey, setInventoryRefreshKey] = useState(0);
   const router =
     useRouter();
 
@@ -145,6 +146,11 @@ export default function PublicarProductoPage() {
               "ya se encuentra asociado",
             );
 
+        if (isInventoryConflict) {
+          setInventoryRefreshKey((current) => current + 1);
+          setPendingSubmission(null);
+        }
+
         setResultModal(
           isInventoryConflict
             ? {
@@ -184,6 +190,8 @@ export default function PublicarProductoPage() {
 
         return;
       }
+
+      setInventoryRefreshKey((current) => current + 1);
 
       
       if (
@@ -309,6 +317,7 @@ export default function PublicarProductoPage() {
 
       <ProductForm
         mode="create"
+        inventoryRefreshKey={inventoryRefreshKey}
         onClose={() =>
           router.push(
             "/productos",

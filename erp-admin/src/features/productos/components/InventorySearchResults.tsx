@@ -2,6 +2,7 @@
 
 import {
   Check,
+  LockKeyhole,
   Package,
 } from "lucide-react";
 
@@ -55,7 +56,7 @@ export function InventorySearchResults({
     );
   }
 
-  if (error) {
+  if (error && results.length === 0) {
     return (
       <div
         role="alert"
@@ -96,12 +97,15 @@ export function InventorySearchResults({
   }
 
   return (
+    <>
+    {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
     <div className="mt-2 max-h-72 overflow-y-auto rounded-md border border-gray-200 bg-white shadow-sm">
       {results.map(
         (inventory) => {
           const isOutOfStock =
             inventory.inventoryStatus ===
             "OUT_OF_STOCK";
+          const isAssociated = inventory.canPublish === false;
 
           return (
             <button
@@ -110,13 +114,11 @@ export function InventorySearchResults({
               }
               type="button"
               disabled={
-                isOutOfStock
+                isOutOfStock || isAssociated
               }
-              onClick={() =>
-                onSelect(
-                  inventory,
-                )
-              }
+              onClick={() => {
+                if (!isOutOfStock && !isAssociated) onSelect(inventory);
+              }}
               className="flex w-full items-center justify-between gap-4 border-b border-gray-100 px-4 py-3 text-left transition-colors last:border-0 hover:bg-gray-50 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:opacity-60"
             >
               <div className="min-w-0">
@@ -135,9 +137,19 @@ export function InventorySearchResults({
                 <p className="mt-1 truncate text-xs text-gray-400">
                   {inventory.supplier}
                 </p>
+                {isAssociated && (
+                  <p className="mt-1 text-xs text-gray-500">
+                    Este producto ya está registrado en el catálogo.
+                  </p>
+                )}
               </div>
 
-              {isOutOfStock ? (
+              {isAssociated ? (
+                <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-gray-500">
+                  <LockKeyhole size={16} aria-hidden="true" />
+                  Ya registrado
+                </span>
+              ) : isOutOfStock ? (
                 <span className="shrink-0 rounded-md bg-red-50 px-2 py-1 text-xs font-medium text-red-600">
                   Sin stock
                 </span>
@@ -153,5 +165,6 @@ export function InventorySearchResults({
         },
       )}
     </div>
+    </>
   );
 }

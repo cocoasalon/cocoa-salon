@@ -3,6 +3,7 @@
 import { useOwnedObjectUrls } from "@/hooks/useOwnedObjectUrls";
 
 import {
+  useEffect,
   useState,
 } from "react";
 
@@ -71,6 +72,8 @@ interface ProductFormProps {
    * de creación o actualización activo.
    */
   isProcessing?: boolean;
+
+  inventoryRefreshKey?: number;
 }
 
 export function ProductForm({
@@ -80,6 +83,7 @@ export function ProductForm({
   onClose,
   onSubmit,
   isProcessing = false,
+  inventoryRefreshKey = 0,
 }: ProductFormProps) {
   /**
    * Imágenes seleccionadas localmente
@@ -129,6 +133,7 @@ export function ProductForm({
     control,
     watch,
     setValue,
+    setError,
     handleSubmit,
 
     formState: {
@@ -224,7 +229,16 @@ export function ProductForm({
       setInventorySearch,
 
     selectInventory,
-  } = useInventorySelection();
+  } = useInventorySelection(inventoryRefreshKey);
+
+  useEffect(() => {
+    if (mode === "create") setValue("inventoryId", "");
+  }, [inventoryRefreshKey, mode, setValue]);
+
+  const handleInventorySearchChange = (value: string) => {
+    setValue("inventoryId", "", { shouldDirty: true });
+    setInventorySearch(value);
+  };
 
   /**
    * En edición utilizamos el inventario
@@ -248,11 +262,13 @@ export function ProductForm({
         InventoryProductView,
     ): Promise<void> => {
       if (
-        selected.inventoryStatus ===
+        selected.canPublish === false || selected.inventoryStatus ===
         "OUT_OF_STOCK"
       ) {
         return;
       }
+
+      setValue("inventoryId", "", { shouldDirty: true });
 
       const wasSelected =
         await selectInventory(
@@ -447,6 +463,11 @@ export function ProductForm({
       values:
         ProductFormSchema,
     ): Promise<void> => {
+      if (mode === "create" && (!currentInventory || currentInventory.canPublish === false ||
+        currentInventory.inventoryId !== values.inventoryId)) {
+        setError("inventoryId", { type: "validate", message: "Selecciona un producto disponible del inventario." });
+        return;
+      }
       if (
         images.length === 0
       ) {
@@ -509,7 +530,7 @@ export function ProductForm({
               inventorySearch
             }
             onInventorySearchChange={
-              setInventorySearch
+              handleInventorySearchChange
             }
             searchResults={
               inventoryResults

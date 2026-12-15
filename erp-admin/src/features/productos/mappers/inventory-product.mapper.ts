@@ -13,6 +13,8 @@ export function mapInventoryToProductView(
     inventoryId:
       inventory.id,
 
+    canPublish: inventory.canPublish,
+
     name:
       inventory.productName,
 

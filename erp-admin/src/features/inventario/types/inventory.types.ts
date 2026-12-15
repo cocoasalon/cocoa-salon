@@ -5,6 +5,8 @@ import { NamedRefDto, PaginationQueryDto } from './common.types';
 
 export interface InventoryResponseDto {
   readonly id: string;
+  /** Pending backend contract: false when this inventory is already in the catalog. */
+  readonly canPublish?: boolean;
   readonly productName: string;
   readonly brand: string;
   readonly category: NamedRefDto;

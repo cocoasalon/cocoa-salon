@@ -1,374 +1,139 @@
-"use client";
+﻿"use client";
 
-import {
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useRef, useState } from "react";
+import { getInventory, getInventoryById } from "@/features/inventario/services/inventory.service";
+import { mapInventoryToProductView } from "@/features/productos/mappers/inventory-product.mapper";
+import type { InventoryProductView } from "@/features/productos/types/product-form.types";
 
-import {
-  getInventory,
-  getInventoryById,
-} from "@/features/inventario/services/inventory.service";
+export function useInventorySelection(refreshKey = 0) {
+  const [search, setSearchState] = useState("");
+  const [results, setResults] = useState<InventoryProductView[]>([]);
+  const [selectedInventory, setSelectedInventory] = useState<InventoryProductView | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
+  const searchRequest = useRef(0);
+  const selectionRequest = useRef(0);
+  const selectionSession = useRef({ disposed: false });
 
-import {
-  mapInventoryToProductView,
-} from "@/features/productos/mappers/inventory-product.mapper";
+  const clearSelection = () => {
+    selectionRequest.current++;
+    setSelectedInventory(null);
+    setIsSelecting(false);
+  };
 
-import type {
-  InventoryProductView,
-} from "@/features/productos/types/product-form.types";
-
-interface UseInventorySelectionReturn {
-  search: string;
-
-  results:
-    InventoryProductView[];
-
-  selectedInventory:
-    | InventoryProductView
-    | null;
-
-  isLoading: boolean;
-
-  error:
-    | string
-    | null;
-
-  hasSearched: boolean;
-
-  setSearch: (
-    value: string,
-  ) => void;
-
-  selectInventory: (
-    inventoryId: string,
-  ) => Promise<boolean>;
-
-  clearSelection:
-    () => void;
-}
-
-export function useInventorySelection():
-  UseInventorySelectionReturn {
-  const [
-    search,
-    setSearchState,
-  ] = useState("");
-
-  const [
-    results,
-    setResults,
-  ] = useState<
-    InventoryProductView[]
-  >([]);
-
-  const [
-    selectedInventory,
-    setSelectedInventory,
-  ] =
-    useState<
-      InventoryProductView | null
-    >(null);
-
-  const [
-    isLoading,
-    setIsLoading,
-  ] = useState(false);
-
-  const [
-    error,
-    setError,
-  ] =
-    useState<string | null>(
-      null,
-    );
-
-  const [
-    hasSearched,
-    setHasSearched,
-  ] = useState(false);
-
-  /**
-   * Permite ignorar respuestas
-   * correspondientes a búsquedas
-   * anteriores.
-   */
-  const requestId =
-    useRef(0);
-
-  const setSearch = (
-    value: string,
-  ): void => {
+  const setSearch = (value: string) => {
+    searchRequest.current++;
+    clearSelection();
+    setResults([]);
+    setError(null);
+    setHasSearched(false);
+    setIsSearching(value.trim().length >= 2);
     setSearchState(value);
   };
 
-  /**
-   * Búsqueda con debounce.
-   */
+  // A successful creation or a concurrent duplicate invalidates the old selection.
   useEffect(() => {
-    const normalizedSearch =
-      search.trim();
-
-    /**
-     * No buscamos hasta tener
-     * al menos dos caracteres.
-     *
-     * Promise.resolve evita realizar
-     * actualizaciones síncronas
-     * directamente dentro del effect.
-     */
-    if (
-      normalizedSearch.length < 2
-    ) {
-      void Promise.resolve().then(
-        () => {
-          setResults([]);
-          setHasSearched(false);
-          setIsLoading(false);
-          setError(null);
-        },
-      );
-
-      return;
-    }
-
-    const currentRequest =
-      ++requestId.current;
-
-    const timeoutId =
-      window.setTimeout(
-        async () => {
-          setIsLoading(true);
-          setError(null);
-
-          try {
-            const response =
-              await getInventory({
-                search:
-                  normalizedSearch,
-
-                page: 1,
-
-                limit: 10,
-              });
-
-            /**
-             * Si comenzó otra búsqueda,
-             * ignoramos esta respuesta.
-             */
-            if (
-              currentRequest !==
-              requestId.current
-            ) {
-              return;
-            }
-
-            /**
-             * El listado no contiene
-             * details.
-             *
-             * Para mostrar resultados
-             * construimos temporalmente
-             * la información básica.
-             * Los details se obtienen
-             * únicamente al seleccionar.
-             */
-            const mappedResults =
-              response.data.flatMap(
-                (inventory) => {
-                  if (
-                    !inventory ||
-                    typeof inventory.id !== "string" ||
-                    typeof inventory.productName !== "string"
-                  ) {
-                    return [];
-                  }
-
-                  return [{
-                  inventoryId:
-                    inventory.id,
-
-                  name:
-                    inventory.productName,
-
-                  brand:
-                    inventory.brand,
-
-                  supplier:
-                    inventory
-                      .supplier?.name ??
-                    "Sin proveedor",
-
-                  category:
-                    inventory
-                      .category?.name ??
-                    "Sin categoría",
-
-                  inventoryStatus:
-                    inventory.status,
-
-                  totalStock:
-                    inventory.totalStock,
-
-                  variants: [],
-                  }];
-                },
-              );
-
-            setResults(
-              mappedResults,
-            );
-
-            setHasSearched(true);
-          } catch (caughtError) {
-            if (
-              currentRequest !==
-              requestId.current
-            ) {
-              return;
-            }
-
-            setResults([]);
-
-            setHasSearched(true);
-
-            setError(
-              getInventoryErrorMessage(
-                caughtError,
-              ),
-            );
-          } finally {
-            if (
-              currentRequest ===
-              requestId.current
-            ) {
-              setIsLoading(false);
-            }
-          }
-        },
-        400,
-      );
-
+    const session = { disposed: false };
+    selectionSession.current = session;
+    selectionRequest.current++;
+    void Promise.resolve().then(() => {
+      if (session.disposed) return;
+      setSelectedInventory(null);
+      setIsSelecting(false);
+    });
     return () => {
-      window.clearTimeout(
-        timeoutId,
-      );
+      session.disposed = true;
     };
-  }, [search]);
+  }, [refreshKey]);
 
-  /**
-   * Selecciona un inventario.
-   *
-   * Aquí obtenemos el detalle completo
-   * porque GET /inventory únicamente
-   * devuelve la cabecera.
-   */
-  const selectInventory = async (
-    inventoryId: string,
-  ): Promise<boolean> => {
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const response =
-        await getInventoryById(
-          inventoryId,
-        );
-
-      if (!response.data) {
-        throw new Error(
-          INVENTORY_UNAVAILABLE_MESSAGE,
-        );
+  useEffect(() => {
+    const query = search.trim();
+    const currentRequest = ++searchRequest.current;
+    let disposed = false;
+    const isCurrent = () => !disposed && currentRequest === searchRequest.current;
+    void Promise.resolve().then(() => {
+      if (!isCurrent()) return;
+      setResults([]);
+      setError(null);
+      setHasSearched(false);
+      setIsSearching(query.length >= 2);
+    });
+    const timer = query.length < 2 ? undefined : window.setTimeout(async () => {
+      try {
+        const response = await getInventory({ search: query, page: 1, limit: 10 });
+        if (!isCurrent()) return;
+        setResults(response.data.flatMap((inventory) => {
+          if (!inventory || typeof inventory.id !== "string" || typeof inventory.productName !== "string") return [];
+          return [mapInventoryToProductView({ ...inventory, details: [] })];
+        }));
+        setHasSearched(true);
+      } catch (caughtError) {
+        if (!isCurrent()) return;
+        setResults([]);
+        setHasSearched(true);
+        setError(getInventoryErrorMessage(caughtError));
+      } finally {
+        if (isCurrent()) setIsSearching(false);
       }
+    }, 400);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, refreshKey]);
 
-      const inventory =
-        mapInventoryToProductView(
-          response.data,
-        );
-
-      /**
-       * No permitimos seleccionar
-       * inventarios sin stock.
-       */
-      if (
-        inventory.inventoryStatus ===
-        "OUT_OF_STOCK"
-      ) {
-        setError(
-          "El inventario seleccionado no tiene stock disponible.",
-        );
-
+  const selectInventory = async (inventoryId: string): Promise<boolean> => {
+    const result = results.find((item) => item.inventoryId === inventoryId);
+    // Do not request details for blocked, stale or unknown search results.
+    if (!result || result.canPublish === false || result.inventoryStatus === "OUT_OF_STOCK") return false;
+    const currentRequest = ++selectionRequest.current;
+    const session = selectionSession.current;
+    const isCurrent = () => !session.disposed && currentRequest === selectionRequest.current;
+    searchRequest.current++;
+    setSelectedInventory(null);
+    setIsSearching(false);
+    setIsSelecting(true);
+    setError(null);
+    try {
+      const response = await getInventoryById(inventoryId);
+      if (!isCurrent()) return false;
+      if (!response.data) throw new Error(INVENTORY_UNAVAILABLE_MESSAGE);
+      const inventory = mapInventoryToProductView(response.data);
+      if (inventory.canPublish === false) {
+        setResults((current) => current.map((item) => item.inventoryId === inventoryId
+          ? { ...item, canPublish: false } : item));
+        setError("Este producto ya está registrado en el catálogo. Selecciona otro producto del inventario.");
         return false;
       }
-
-      setSelectedInventory(
-        inventory,
-      );
-
+      if (inventory.inventoryStatus === "OUT_OF_STOCK") {
+        setError("El inventario seleccionado no tiene stock disponible.");
+        return false;
+      }
+      setSelectedInventory(inventory);
       setResults([]);
-
       setSearchState("");
-
       setHasSearched(false);
-
       return true;
     } catch (caughtError) {
-      setError(
-        getInventoryErrorMessage(
-          caughtError,
-        ),
-      );
-
+      if (isCurrent()) setError(getInventoryErrorMessage(caughtError));
       return false;
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) setIsSelecting(false);
     }
   };
 
-  const clearSelection =
-    (): void => {
-      setSelectedInventory(
-        null,
-      );
-    };
-
-  return {
-    search,
-
-    results,
-
-    selectedInventory,
-
-    isLoading,
-
-    error,
-
-    hasSearched,
-
-    setSearch,
-
-    selectInventory,
-
-    clearSelection,
-  };
+  return { search, results, selectedInventory, isLoading: isSearching || isSelecting,
+    error, hasSearched, setSearch, selectInventory, clearSelection };
 }
 
 const INVENTORY_UNAVAILABLE_MESSAGE =
   "No pudimos consultar el inventario en este momento. Intenta nuevamente.";
 
 function getInventoryErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) {
+  if (!(error instanceof Error) || /Cannot read properties|undefined|null/.test(error.message)) {
     return INVENTORY_UNAVAILABLE_MESSAGE;
   }
-
-  if (
-    error.message.includes("Cannot read properties") ||
-    error.message.includes("undefined") ||
-    error.message.includes("null")
-  ) {
-    return INVENTORY_UNAVAILABLE_MESSAGE;
-  }
-
   return error.message;
 }

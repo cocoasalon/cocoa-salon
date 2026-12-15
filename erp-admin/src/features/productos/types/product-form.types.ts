@@ -76,6 +76,8 @@ export interface InventoryVariantView {
 export interface InventoryProductView {
   inventoryId: string;
 
+  canPublish?: boolean;
+
   name: string;
 
   brand: string;
