@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,10 @@ import { OrderStatus } from '../enums/order-status.enum';
 import { OrderItem } from '../entities/order-item.entity';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { Payment } from '../../payments/entities/payment.entity';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../../payments/entities/payment-attempt.entity';
 import { PaymentMethod } from '../../payments/enums/payment-method.enum';
 import { PaymentProvider } from '../../payments/enums/payment-provider.enum';
 import { PaymentStatus } from '../../payments/enums/payment-status.enum';
@@ -144,18 +149,110 @@ export class OrderCancellationCoordinatorService {
 
     // 4. Determinar método de pago para seleccionar la estrategia de compensación
     let payment: Payment | null = null;
-    if (typeof tx.findOne === 'function') {
+    if (typeof tx.createQueryBuilder === 'function') {
+      const qb = tx
+        .createQueryBuilder(Payment, 'pay')
+        .where('pay.orderId = :orderId', { orderId: order.id });
+      if (typeof qb?.setLock === 'function') {
+        qb.setLock('pessimistic_write');
+      }
+      if (typeof qb?.getOne === 'function') {
+        const lockedPayment = await qb.getOne();
+        if (lockedPayment && lockedPayment.orderId === order.id) {
+          payment = lockedPayment;
+        }
+      }
+    }
+    if (!payment && typeof tx.findOne === 'function') {
       payment = await tx.findOne(Payment, { where: { orderId: order.id } });
     }
 
+    const isCuboOrder =
+      payment?.paymentMethod === PaymentMethod.CUBO ||
+      payment?.provider === PaymentProvider.CUBO ||
+      order.payment?.paymentMethod === PaymentMethod.CUBO ||
+      (order as any).paymentMethod === PaymentMethod.CUBO;
+
     const isPayAtStore =
-      payment?.paymentMethod === PaymentMethod.PAY_AT_STORE ||
-      order.payment?.paymentMethod === PaymentMethod.PAY_AT_STORE ||
-      (order as any).paymentMethod === PaymentMethod.PAY_AT_STORE ||
-      Boolean(order.paymentDeadline);
+      !isCuboOrder &&
+      (payment?.paymentMethod === PaymentMethod.PAY_AT_STORE ||
+        order.payment?.paymentMethod === PaymentMethod.PAY_AT_STORE ||
+        (order as any).paymentMethod === PaymentMethod.PAY_AT_STORE ||
+        Boolean(order.paymentDeadline));
+
+    if (isCuboOrder && payment && payment.status !== PaymentStatus.APPROVED) {
+      let attempts: PaymentAttempt[] = [];
+      if (typeof tx.createQueryBuilder === 'function') {
+        const qb = tx
+          .createQueryBuilder(PaymentAttempt, 'att')
+          .where('att.paymentId = :paymentId', { paymentId: payment.id });
+        if (typeof qb.orderBy === 'function') {
+          qb.orderBy('att.id', 'ASC');
+        }
+        if (typeof qb.setLock === 'function') {
+          qb.setLock('pessimistic_write');
+        }
+        attempts = await qb.getMany();
+      } else if (typeof tx.find === 'function') {
+        attempts = await tx.find(PaymentAttempt, {
+          where: { paymentId: payment.id },
+        });
+      }
+
+      const now = new Date();
+      const blockingAttempt = attempts.find(
+        (attempt) =>
+          attempt.status === PaymentAttemptStatus.UNCERTAIN ||
+          (attempt.status === PaymentAttemptStatus.ACTIVE &&
+            (!attempt.expiresAt || attempt.expiresAt > now)),
+      );
+
+      if (blockingAttempt) {
+        throw new ConflictException({
+          success: false,
+          error: {
+            code: 'CUBO_CANCELLATION_BLOCKED_ACTIVE_LINK',
+            message:
+              'No es posible cancelar definitivamente la orden mientras exista un enlace de pago Cubo activo o en estado incierto.',
+          },
+          code: 'CUBO_CANCELLATION_BLOCKED_ACTIVE_LINK',
+        });
+      }
+    }
+
+    if (
+      isCuboOrder &&
+      payment?.status === PaymentStatus.APPROVED &&
+      actorRole !== 'ADMIN'
+    ) {
+      throw new ForbiddenException({
+        success: false,
+        error: {
+          code: 'CUBO_ADMIN_REFUND_AUTHORIZATION_REQUIRED',
+          message:
+            'La cancelación con devolución pendiente (REFUND_PENDING) de un pedido CUBO pagado requiere autorización administrativa.',
+        },
+        code: 'CUBO_ADMIN_REFUND_AUTHORIZATION_REQUIRED',
+      });
+    }
+
+    if (
+      isCuboOrder &&
+      payment?.status === PaymentStatus.APPROVED &&
+      options?.simulateGateway
+    ) {
+      throw new BadRequestException({
+        code: 'CUBO_SIMULATED_REFUND_FORBIDDEN',
+        message:
+          'Los reembolsos de pagos CUBO no admiten simulación automática; requieren gestión manual controlada.',
+      });
+    }
+
+    const isCuboPending =
+      isCuboOrder && payment?.status !== PaymentStatus.APPROVED;
 
     let strategy: 'PHYSICAL_STOCK_RESTORE' | 'LOGICAL_RESERVATION_RELEASE' =
-      isPayAtStore
+      isPayAtStore || isCuboPending
         ? 'LOGICAL_RESERVATION_RELEASE'
         : 'PHYSICAL_STOCK_RESTORE';
 
@@ -185,11 +282,12 @@ export class OrderCancellationCoordinatorService {
         paymentUpdatedStatus = PaymentStatus.CANCELLED;
       }
     } else {
-      // ── Estrategia B: Reversión de stock físico (CARD / Pago Inmediato) ───
+      // ── Estrategia B: Reversión de stock físico (CARD / Pago Inmediato / CUBO Pagado) ───
       restoredItemsCount = await this.executePhysicalStockRestore(
         order,
         tx,
         activeCorrelationId,
+        isCuboOrder,
       );
 
       if (payment) {
@@ -403,6 +501,7 @@ export class OrderCancellationCoordinatorService {
     order: Order,
     tx: EntityManager,
     correlationId?: string,
+    usePerItemIdempotency = false,
   ): Promise<number> {
     // Verificación de idempotencia previa: si ya existe movimiento IN de reversión para esta orden, no duplicar
     let existingRestoreMovement: any = null;
@@ -437,6 +536,18 @@ export class OrderCancellationCoordinatorService {
     let restoredCount = 0;
 
     for (const item of items) {
+      const restockKey = item.id
+        ? `order-restock:${order.id}:${item.id}`
+        : null;
+      if (usePerItemIdempotency && restockKey && typeof tx.findOne === 'function') {
+        const alreadyRestoredItem = await tx.findOne(InventoryMovement, {
+          where: { idempotencyKey: restockKey },
+        });
+        if (alreadyRestoredItem) {
+          continue;
+        }
+      }
+
       let detail: InventoryDetail | null = null;
 
       if (item.sku) {
@@ -487,6 +598,9 @@ export class OrderCancellationCoordinatorService {
           stockAfter: detail.stock,
           notes: `Reversión física por cancelación de orden ${order.orderNumber || order.id}${correlationId ? ` | CorrelationId: ${correlationId}` : ''}`,
           referenceId: order.id,
+          referenceType: 'ORDER_CANCELLATION',
+          idempotencyKey: restockKey,
+          productVariantId: (item as any).variantId ?? null,
           channel: MovementChannel.ECOMMERCE,
           productId: item.product?.id || detail.inventoryId,
         });

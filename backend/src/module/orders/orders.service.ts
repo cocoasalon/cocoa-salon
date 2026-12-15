@@ -3701,6 +3701,38 @@ export class OrdersService {
           continue;
         }
 
+        const isCuboPayment =
+          payment &&
+          (payment.paymentMethod === PaymentMethod.CUBO ||
+            payment.provider === PaymentProvider.CUBO);
+
+        if (isCuboPayment && payment && typeof tx.find === 'function') {
+          const attempts = await tx.find(PaymentAttempt, {
+            where: { paymentId: payment.id },
+          });
+          const hasBlockingAttempt = (attempts || []).some(
+            (att) =>
+              att.status === PaymentAttemptStatus.SUCCEEDED ||
+              att.status === PaymentAttemptStatus.UNCERTAIN ||
+              (att.status === PaymentAttemptStatus.ACTIVE &&
+                (!att.expiresAt || att.expiresAt > now)),
+          );
+          if (hasBlockingAttempt) {
+            continue;
+          }
+
+          for (const att of attempts || []) {
+            if (
+              att.status === PaymentAttemptStatus.ACTIVE &&
+              att.expiresAt &&
+              att.expiresAt <= now
+            ) {
+              att.status = PaymentAttemptStatus.EXPIRED;
+              await tx.save(PaymentAttempt, att);
+            }
+          }
+        }
+
         // Liberación idempotente de reservas de inventario
         await this.releaseOrderReservations(expiredOrder.id, tx);
 
