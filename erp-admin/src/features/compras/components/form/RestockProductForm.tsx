@@ -30,7 +30,7 @@ export type RestockFormErrors = {
 type Props = {
   value: RestockDraft;
   onChange: (value: RestockDraft) => void;
-  onSupplierChange: (supplierId: string) => void;
+  onSupplierChange: (supplierId: string, supplierName?: string) => void;
   errors?: RestockFormErrors;
 };
 
@@ -109,7 +109,7 @@ export function RestockProductForm({
       }
 
       setPreview(result);
-      onSupplierChange(supplierId);
+      onSupplierChange(supplierId, inventoryResponse.data.supplier?.name);
 
       onChange({
         search: option.productName,
