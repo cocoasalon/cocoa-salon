@@ -19,6 +19,8 @@ import { CUBO_PAYMENT_PROVIDER } from './cubo-payment-provider.interface';
 import { CuboTransactionNormalizer } from './cubo-transaction-normalizer';
 import { CuboPaymentsController } from './cubo-payments.controller';
 import { CuboStatusService } from './cubo-status.service';
+import { CuboWebhookController } from './cubo-webhook.controller';
+import { CuboWebhookService } from './cubo-webhook.service';
 import { CuboService } from './cubo.service';
 
 @Module({
@@ -32,12 +34,13 @@ import { CuboService } from './cubo.service';
       PaymentReceipt,
     ]),
   ],
-  controllers: [CuboPaymentsController],
+  controllers: [CuboPaymentsController, CuboWebhookController],
   providers: [
     CuboProviderService,
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
     CuboStatusService,
+    CuboWebhookService,
     CuboService,
     {
       provide: CLOCK_PORT,
@@ -58,6 +61,7 @@ import { CuboService } from './cubo.service';
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
     CuboStatusService,
+    CuboWebhookService,
     CuboService,
     CUBO_PAYMENT_PROVIDER,
     CLOCK_PORT,
