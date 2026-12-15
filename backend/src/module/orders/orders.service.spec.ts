@@ -177,7 +177,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         city: 'San Salvador',
         addressLine: 'Calle 1',
       },
-      paymentMethod: PaymentMethod.CARD,
+      paymentMethod: PaymentMethod.CUBO,
     };
     const validKey = '123e4567-e89b-12d3-a456-426614174000';
 
@@ -290,7 +290,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
           deliveryType: DeliveryType.STORE_PICKUP,
           branchId: 'branch-1',
         },
-        paymentMethod: PaymentMethod.PAY_AT_STORE,
+        paymentMethod: PaymentMethod.CUBO,
       };
 
       const mockUser = {
@@ -410,10 +410,10 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         contactSnapshot: expect.objectContaining({ webCheckout: true }),
       }));
 
-      // Verificación de incremento de métricas
-      expect(mockUser.totalOrders).toBe(3);
-      expect(mockUser.totalSpent).toBe('300.00'); // 200 + 100
-      expect(mockUser.lastOrderAt).toBeDefined();
+      // En creación pendiente CUBO no se incrementan métricas de gasto/órdenes pagadas del Customer
+      expect(mockUser.totalOrders).toBe(2);
+      expect(mockUser.totalSpent).toBe('200.00');
+      expect(mockUser.lastOrderAt).toBeNull();
     });
   });
 
@@ -683,7 +683,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
             deliveryType: DeliveryType.STORE_PICKUP,
             branchId: 'branch-1',
           },
-          paymentMethod: PaymentMethod.PAY_AT_STORE,
+          paymentMethod: PaymentMethod.CUBO,
         };
 
         // Si es CART, debe obtener del carrito activo. Si el carrito está vacío o no se encuentra, arroja error
@@ -705,7 +705,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
             deliveryType: DeliveryType.STORE_PICKUP,
             branchId: 'branch-1',
           },
-          paymentMethod: PaymentMethod.PAY_AT_STORE,
+          paymentMethod: PaymentMethod.CUBO,
         };
 
         mockCartRepo.findOne.mockResolvedValue({ id: 1, items: [] });
@@ -731,7 +731,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
             deliveryType: DeliveryType.STORE_PICKUP,
             branchId: 'branch-1',
           },
-          paymentMethod: PaymentMethod.PAY_AT_STORE,
+          paymentMethod: PaymentMethod.CUBO,
         };
 
         const mockBranch = {
@@ -784,7 +784,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
             city: 'San Salvador',
             addressLine: 'Calle 1',
           },
-          paymentMethod: PaymentMethod.CARD,
+          paymentMethod: PaymentMethod.CUBO,
         };
 
         const mockProduct = {
@@ -824,7 +824,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
             city: 'San Salvador',
             addressLine: 'Calle 1',
           },
-          paymentMethod: PaymentMethod.CARD,
+          paymentMethod: PaymentMethod.CUBO,
         };
 
         const mockProduct = {

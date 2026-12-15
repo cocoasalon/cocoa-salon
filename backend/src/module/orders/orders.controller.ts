@@ -52,13 +52,14 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 201,
-    description: 'Orden y pago creados exitosamente',
+    description:
+      'Orden y pago Cubo creados en estado PENDING. Devuelve orderId, orderNumber, paymentMethod (CUBO), paymentStatus (PENDING), attemptId, linkStatus (GENERATING|AVAILABLE), paymentUrl (solo cuando está persistido) y expiresAt.',
   })
   @ApiResponse({
     status: 400,
     type: OrderErrorResponseDto,
     description:
-      'Error por clave de idempotencia ausente/inválida, datos de contacto inválidos (código INVALID_CONTACT_PHONE y details.field: "contact.phone", admite 71234567, 7123 4567 y +50371234567 normalizados canónicamente a +503XXXXXXXX) o formato de datos no permitido',
+      'Error por clave de idempotencia ausente/inválida, método de pago no permitido (PAYMENT_METHOD_NOT_ALLOWED: solo CUBO es admitido), datos de contacto inválidos (INVALID_CONTACT_PHONE) o formato de datos no permitido',
   })
   @ApiResponse({
     status: 409,

@@ -12,12 +12,19 @@ import { OrderOutbox } from '../entities/order-outbox.entity';
 import { OrderOutboxStatus } from '../enums/order-outbox-status.enum';
 import { OrderEventsPublisherService } from './order-events-publisher.service';
 import { OrderStatusChangedEvent } from '../events/order-status-changed.event';
-import { ORDER_STATUS_CHANGED } from '../constants/order-events.constants';
+import {
+  ORDER_PAYMENT_APPROVED,
+  ORDER_PAYMENT_REJECTED,
+  ORDER_RECEIVED_PENDING_PAYMENT,
+  ORDER_STATUS_CHANGED,
+  sanitizeOrderEventPayload,
+} from '../constants/order-events.constants';
 
 export interface EnqueueOutboxParams {
   aggregateId: string;
   eventType: string;
   payload: Record<string, any>;
+  deduplicationKey?: string;
   correlationId?: string | null;
   payloadVersion?: number;
   maxRetries?: number;
@@ -84,18 +91,68 @@ export class OrderOutboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Encola atómicamente un evento en el outbox transaccional dentro del EntityManager provisto.
+   * Encola atómicamente un evento en el outbox transaccional dentro del EntityManager provisto,
+   * sanitizando el payload y deduplicando por clave determinista si aplica.
    */
   async enqueue(
     tx: EntityManager,
     params: EnqueueOutboxParams,
   ): Promise<OrderOutbox> {
+    const isCuboLifecycleEvent =
+      params.eventType === ORDER_RECEIVED_PENDING_PAYMENT ||
+      params.eventType === ORDER_PAYMENT_APPROVED ||
+      params.eventType === ORDER_PAYMENT_REJECTED;
+
+    const deduplicationKey =
+      params.deduplicationKey ??
+      (isCuboLifecycleEvent
+        ? `${params.aggregateId}:${params.eventType}`
+        : undefined);
+
+    if (deduplicationKey) {
+      let existingRecords: OrderOutbox[] = [];
+      if (typeof tx.find === 'function') {
+        existingRecords = await tx.find(OrderOutbox, {
+          where: {
+            aggregateId: params.aggregateId,
+            eventType: params.eventType,
+          },
+        });
+      } else if (typeof tx.findOne === 'function') {
+        const single = await tx.findOne(OrderOutbox, {
+          where: {
+            aggregateId: params.aggregateId,
+            eventType: params.eventType,
+          },
+        });
+        if (single) existingRecords = [single];
+      }
+
+      const duplicate = existingRecords.find(
+        (rec) =>
+          rec.payload?.deduplicationKey === deduplicationKey ||
+          (rec.payload?.deduplicationKey == null &&
+            deduplicationKey === `${params.aggregateId}:${params.eventType}`),
+      );
+      if (duplicate) {
+        this.logger.debug(
+          `Evento outbox omitido por deduplicación. key=${deduplicationKey} existingId=${duplicate.id}`,
+        );
+        return duplicate;
+      }
+    }
+
+    const sanitizedPayload = sanitizeOrderEventPayload(params.payload);
+    if (deduplicationKey) {
+      sanitizedPayload.deduplicationKey = deduplicationKey;
+    }
+
     const outboxRecord = tx.create(OrderOutbox, {
       aggregateType: params.aggregateType || 'ORDER',
       aggregateId: params.aggregateId,
       eventType: params.eventType,
       payloadVersion: params.payloadVersion ?? 1,
-      payload: params.payload,
+      payload: sanitizedPayload,
       correlationId: params.correlationId ?? null,
       status: OrderOutboxStatus.PENDING,
       retryCount: 0,
@@ -131,27 +188,68 @@ export class OrderOutboxService implements OnModuleInit, OnModuleDestroy {
       }
 
       // 2. Despachar al publicador de dominio en memoria
-      if (
-        outboxEvent.eventType === ORDER_STATUS_CHANGED &&
-        this.eventsPublisher
-      ) {
-        const payload = outboxEvent.payload;
-        const domainEvent = new OrderStatusChangedEvent({
-          eventId: payload.eventId || outboxEvent.id,
-          correlationId:
-            outboxEvent.correlationId ||
-            payload.correlationId ||
-            outboxEvent.id,
-          orderId: payload.orderId || outboxEvent.aggregateId,
-          orderNumber: payload.orderNumber,
-          customerId: payload.customerId ?? null,
-          previousStatus: payload.previousStatus,
-          newStatus: payload.newStatus,
-          changedById: payload.changedById ?? null,
-          changedAt: payload.changedAt ? new Date(payload.changedAt) : new Date(),
-        });
+      if (this.eventsPublisher) {
+        const payload = sanitizeOrderEventPayload(outboxEvent.payload);
+        if (outboxEvent.eventType === ORDER_STATUS_CHANGED) {
+          const domainEvent = new OrderStatusChangedEvent({
+            eventId: payload.eventId || outboxEvent.id,
+            correlationId:
+              outboxEvent.correlationId ||
+              payload.correlationId ||
+              outboxEvent.id,
+            orderId: payload.orderId || outboxEvent.aggregateId,
+            orderNumber: payload.orderNumber,
+            customerId: payload.customerId ?? null,
+            previousStatus: payload.previousStatus,
+            newStatus: payload.newStatus,
+            changedById: payload.changedById ?? null,
+            changedAt: payload.changedAt
+              ? new Date(payload.changedAt)
+              : new Date(),
+          });
 
-        this.eventsPublisher.publishOrderStatusChanged(domainEvent);
+          this.eventsPublisher.publishOrderStatusChanged(domainEvent);
+        } else if (
+          outboxEvent.eventType === ORDER_RECEIVED_PENDING_PAYMENT
+        ) {
+          this.eventsPublisher.publishOrderReceivedPendingPayment({
+            eventId: payload.eventId || outboxEvent.id,
+            deduplicationKey: payload.deduplicationKey,
+            correlationId: outboxEvent.correlationId || payload.correlationId,
+            orderId: payload.orderId || outboxEvent.aggregateId,
+            orderNumber: payload.orderNumber,
+            customerId: payload.customerId ?? null,
+            status: payload.status,
+            totalAmount: payload.totalAmount,
+            currency: payload.currency || 'USD',
+          });
+        } else if (outboxEvent.eventType === ORDER_PAYMENT_APPROVED) {
+          this.eventsPublisher.publishOrderPaymentApproved({
+            eventId: payload.eventId || outboxEvent.id,
+            deduplicationKey: payload.deduplicationKey,
+            correlationId: outboxEvent.correlationId || payload.correlationId,
+            orderId: payload.orderId || outboxEvent.aggregateId,
+            orderNumber: payload.orderNumber,
+            customerId: payload.customerId ?? null,
+            status: payload.status,
+            totalAmount: payload.totalAmount,
+            currency: payload.currency || 'USD',
+          });
+        } else if (outboxEvent.eventType === ORDER_PAYMENT_REJECTED) {
+          this.eventsPublisher.publishOrderPaymentRejected({
+            eventId: payload.eventId || outboxEvent.id,
+            deduplicationKey: payload.deduplicationKey,
+            correlationId: outboxEvent.correlationId || payload.correlationId,
+            orderId: payload.orderId || outboxEvent.aggregateId,
+            orderNumber: payload.orderNumber,
+            customerId: payload.customerId ?? null,
+            status: payload.status,
+            attemptId: payload.attemptId,
+            reason: payload.reason,
+            totalAmount: payload.totalAmount,
+            currency: payload.currency || 'USD',
+          });
+        }
       }
 
       // 3. Marcar como exitosamente publicado

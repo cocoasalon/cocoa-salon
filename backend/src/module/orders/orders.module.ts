@@ -33,6 +33,7 @@ import { User } from '../users/entities/user.entity';
 
 import { InventoryModule } from '../inventory/inventory.module';
 import { LegalModule } from '../legal/legal.module';
+import { PaymentsModule } from '../payments/payments.module';
 
 import { OrderStatusAuthGuard } from './guards/order-status-auth.guard';
 import { OrderStateMachineService } from './services/order-state-machine.service';
@@ -41,6 +42,7 @@ import { OrderStatusHistorySubscriber } from './subscribers/order-status-history
 import { OrderPricingService } from './services/order-pricing.service';
 import { OrderInventoryCoordinatorService } from './services/order-inventory-coordinator.service';
 import { OrderStateTransitionService } from './services/order-state-transition.service';
+import { OrderPaymentCompletionHandler } from './services/order-payment-completion.handler';
 import { InventoryDetail } from '../inventory/entities/inventory-detail.entity';
 
 @Module({
@@ -49,6 +51,7 @@ import { InventoryDetail } from '../inventory/entities/inventory-detail.entity';
     forwardRef(() => InventoryModule),
     NotificationsModule,
     LegalModule,
+    PaymentsModule,
     TypeOrmModule.forFeature([
       Order,
       OrderItem,
@@ -88,6 +91,7 @@ import { InventoryDetail } from '../inventory/entities/inventory-detail.entity';
     OrderPricingService,
     OrderInventoryCoordinatorService,
     OrderStateTransitionService,
+    OrderPaymentCompletionHandler,
   ],
   exports: [
     OrdersService,
@@ -102,6 +106,7 @@ import { InventoryDetail } from '../inventory/entities/inventory-detail.entity';
     OrderPricingService,
     OrderInventoryCoordinatorService,
     OrderStateTransitionService,
+    OrderPaymentCompletionHandler,
   ],
 })
 export class OrdersModule {}

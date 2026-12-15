@@ -53,7 +53,7 @@ export class EcommerceCheckoutController {
     status: 400,
     type: OrderErrorResponseDto,
     description:
-      'Error de validación en datos de contacto (código INVALID_CONTACT_PHONE y details.field: "contact.phone" para formatos no admitidos; admite 71234567, 7123 4567 y +50371234567 normalizados canónicamente a +503XXXXXXXX), datos de entrega o combinación inválida de pago y método de envío',
+      'Error de validación en método de pago (PAYMENT_METHOD_NOT_ALLOWED: solo CUBO es admitido), datos de contacto (INVALID_CONTACT_PHONE) o datos de entrega',
   })
   @ApiResponse({
     status: 409,

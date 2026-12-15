@@ -12,6 +12,7 @@ import { HttpStatus } from '@nestjs/common';
  */
 export enum OrderErrorCode {
   // 400 Bad Request
+  PAYMENT_METHOD_NOT_ALLOWED = 'PAYMENT_METHOD_NOT_ALLOWED',
   INVALID_PAYMENT_COMBINATION = 'INVALID_PAYMENT_COMBINATION',
   INVALID_DELIVERY_DATA = 'INVALID_DELIVERY_DATA',
   INVALID_DELIVERY_METHOD = 'INVALID_DELIVERY_METHOD',
@@ -70,6 +71,7 @@ export enum OrderErrorCode {
  */
 export const ORDER_ERROR_HTTP_STATUS_MAP: Record<OrderErrorCode, HttpStatus> = {
   // 400
+  [OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED]: HttpStatus.BAD_REQUEST,
   [OrderErrorCode.INVALID_PAYMENT_COMBINATION]: HttpStatus.BAD_REQUEST,
   [OrderErrorCode.INVALID_DELIVERY_DATA]: HttpStatus.BAD_REQUEST,
   [OrderErrorCode.INVALID_DELIVERY_METHOD]: HttpStatus.BAD_REQUEST,

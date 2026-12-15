@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, EntityManager } from 'typeorm';
@@ -12,6 +13,8 @@ import { CreatePaymentDto } from './dto/create-payment.dto';
 import { ProcessCardPaymentDto } from './dto/process-card-payment.dto';
 import { RequestRefundDto } from './dto/request-refund.dto';
 import { ReconcilePaymentDto, ReconciliationAction } from './dto/reconcile-payment.dto';
+import { PaymentMethod } from './enums/payment-method.enum';
+import { PaymentProvider } from './enums/payment-provider.enum';
 import { PaymentStatus } from './enums/payment-status.enum';
 
 @Injectable()
@@ -35,6 +38,14 @@ export class PaymentsService {
 
     return await manager.transaction(async (transactionalEntityManager) => {
       const { orderId, paymentMethod, currency } = createPaymentDto;
+
+      if (paymentMethod === PaymentMethod.CUBO) {
+        throw new BadRequestException({
+          code: 'CUBO_MANUAL_PAYMENT_FORBIDDEN',
+          message:
+            'Los pagos CUBO solo pueden crearse desde el flujo autorizado de checkout.',
+        });
+      }
 
       // 1. Verificar si la orden existe
       const order = await transactionalEntityManager.findOne(Order, {
@@ -89,6 +100,17 @@ export class PaymentsService {
         throw new NotFoundException(`Pago con ID ${paymentId} no encontrado`);
       }
 
+      if (
+        payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO
+      ) {
+        throw new BadRequestException({
+          code: 'CUBO_SIMULATED_CARD_FORBIDDEN',
+          message:
+            'No se permite procesar tarjeta simulada sobre un pago CUBO.',
+        });
+      }
+
       if (payment.status !== PaymentStatus.PENDING) {
         throw new BadRequestException(
           `No se puede procesar el pago con estado ${payment.status}. Solo se pueden procesar pagos PENDIENTES.`,
@@ -133,6 +155,17 @@ export class PaymentsService {
       });
       if (!payment) {
         throw new NotFoundException(`Pago con ID ${paymentId} no encontrado`);
+      }
+
+      if (
+        payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO
+      ) {
+        throw new BadRequestException({
+          code: 'CUBO_SIMULATED_REFUND_FORBIDDEN',
+          message:
+            'Los reembolsos de pagos CUBO no admiten simulación automática; requieren gestión manual controlada.',
+        });
       }
 
       // Idempotencia: si ya está REFUNDED, no reintentar cobros
@@ -284,6 +317,16 @@ export class PaymentsService {
       if (!payment) {
         throw new NotFoundException(`Pago con ID ${paymentId} no encontrado`);
       }
+      if (
+        payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO
+      ) {
+        throw new ForbiddenException({
+          code: 'CUBO_MANUAL_STATUS_FORBIDDEN',
+          message:
+            'La aprobación manual directa de pagos CUBO está prohibida; requiere verificación autoritativa.',
+        });
+      }
       return await this.markAsApprovedInternal(
         payment,
         details,
@@ -307,6 +350,16 @@ export class PaymentsService {
       });
       if (!payment) {
         throw new NotFoundException(`Pago con ID ${paymentId} no encontrado`);
+      }
+      if (
+        payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO
+      ) {
+        throw new ForbiddenException({
+          code: 'CUBO_MANUAL_STATUS_FORBIDDEN',
+          message:
+            'El rechazo manual directo de pagos CUBO está prohibido; requiere verificación autoritativa.',
+        });
       }
       return await this.markAsFailedInternal(
         payment,

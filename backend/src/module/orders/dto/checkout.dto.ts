@@ -9,6 +9,7 @@ import {
   IsString,
   IsEmail,
   IsInt,
+  IsIn,
   Min,
   ArrayNotEmpty,
   ValidateIf,
@@ -170,42 +171,6 @@ export class CheckoutDeliveryDto {
   isDefault?: boolean;
 }
 
-export class CheckoutCardDto {
-  @ApiProperty({
-    description: 'Los últimos 4 dígitos de la tarjeta',
-    example: '4321',
-  })
-  @IsString()
-  cardLastFour!: string;
-
-  @ApiProperty({
-    description: 'La marca de la tarjeta (ej. Visa, Mastercard)',
-    example: 'Visa',
-  })
-  @IsString()
-  cardBrand!: string;
-
-  @ApiProperty({
-    description:
-      'Token seguro de tarjeta del procesador (alternativo a datos de tarjeta)',
-    example: 'tok_sandbox_12345',
-    required: false,
-  })
-  @IsOptional()
-  @IsString()
-  cardToken?: string;
-
-  @ApiProperty({
-    description:
-      'Flag para simular el resultado exitoso (true) o fallido (false) del pago con tarjeta',
-    example: true,
-    required: false,
-  })
-  @IsOptional()
-  @IsBoolean()
-  simulateSuccess?: boolean;
-}
-
 export class CheckoutDto {
   @ApiProperty({
     enum: CheckoutSource,
@@ -245,25 +210,21 @@ export class CheckoutDto {
   @Type(() => CheckoutDeliveryDto)
   delivery!: CheckoutDeliveryDto;
 
-  @ApiProperty({
-    enum: PaymentMethod,
-    description: 'Método de pago de la orden',
-    example: PaymentMethod.CARD,
-  })
-  @IsEnum(PaymentMethod)
-  paymentMethod!: PaymentMethod;
-
-  @ApiProperty({
-    type: CheckoutCardDto,
+  @ApiPropertyOptional({
+    enum: [PaymentMethod.CUBO],
+    default: PaymentMethod.CUBO,
     description:
-      'Datos seguros de tarjeta (obligatorio si paymentMethod es CARD)',
-    required: false,
+      'Método de pago exclusivo del e-commerce COCOA (CUBO). Si se omite, el servidor asigna CUBO por defecto. Métodos legados (CARD, PAY_AT_STORE) son rechazados con 400 PAYMENT_METHOD_NOT_ALLOWED.',
+    example: PaymentMethod.CUBO,
   })
-  @ValidateIf((o) => o.paymentMethod === PaymentMethod.CARD)
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => CheckoutCardDto)
-  card?: CheckoutCardDto;
+  @Transform(({ value }) =>
+    value === undefined ? PaymentMethod.CUBO : value,
+  )
+  @IsIn([PaymentMethod.CUBO], {
+    message:
+      'El único método de pago permitido en e-commerce es CUBO (PAYMENT_METHOD_NOT_ALLOWED)',
+  })
+  paymentMethod?: PaymentMethod = PaymentMethod.CUBO;
 
   @ApiProperty({
     description:

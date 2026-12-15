@@ -9,7 +9,10 @@ import {
 import { Subscription } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { OrderEventsPublisherService } from '../services/order-events-publisher.service';
+import {
+  CuboOrderDomainEventPayload,
+  OrderEventsPublisherService,
+} from '../services/order-events-publisher.service';
 import { CustomerNotificationsService } from '../../notifications/services/customer-notifications.service';
 import { OrderStatusChangedEvent } from '../events/order-status-changed.event';
 import { OrderStatus } from '../enums/order-status.enum';
@@ -31,6 +34,8 @@ export class OrderStatusNotificationListener
 {
   private readonly logger = new Logger(OrderStatusNotificationListener.name);
   private subscription?: Subscription;
+  private approvedSubscription?: Subscription;
+  private rejectedSubscription?: Subscription;
 
   constructor(
     private readonly orderEventsPublisher: OrderEventsPublisherService,
@@ -61,10 +66,36 @@ export class OrderStatusNotificationListener
           );
         },
       });
+
+    this.approvedSubscription =
+      this.orderEventsPublisher.onOrderPaymentApproved$?.subscribe({
+        next: (event: CuboOrderDomainEventPayload) => {
+          this.handleOrderPaymentApproved(event).catch((err) => {
+            this.logger.error(
+              `Error no controlado al procesar notificación de pago aprobado orderNumber=${event.orderNumber}`,
+              err,
+            );
+          });
+        },
+      });
+
+    this.rejectedSubscription =
+      this.orderEventsPublisher.onOrderPaymentRejected$?.subscribe({
+        next: (event: CuboOrderDomainEventPayload) => {
+          this.handleOrderPaymentRejected(event).catch((err) => {
+            this.logger.error(
+              `Error no controlado al procesar notificación de pago rechazado orderNumber=${event.orderNumber}`,
+              err,
+            );
+          });
+        },
+      });
   }
 
   onModuleDestroy() {
     this.subscription?.unsubscribe();
+    this.approvedSubscription?.unsubscribe();
+    this.rejectedSubscription?.unsubscribe();
   }
 
   private async getAdminUsers(): Promise<User[]> {
@@ -195,5 +226,66 @@ export class OrderStatusNotificationListener
     }
 
     return customerNotifSuccess;
+  }
+
+  async handleOrderPaymentApproved(
+    event: CuboOrderDomainEventPayload,
+  ): Promise<boolean> {
+    let notified = false;
+    const idempotencyBase =
+      event.deduplicationKey || event.correlationId || event.eventId;
+
+    if (event.customerId) {
+      await this.customerNotificationsService.createOrderStatusNotification({
+        customerId: event.customerId,
+        orderId: event.orderId,
+        orderNumber: event.orderNumber,
+        newStatus: OrderStatus.PENDING,
+        oldStatus: OrderStatus.NEW,
+        idempotencyKey: `${idempotencyBase}:payment-approved:customer`,
+      });
+      notified = true;
+    }
+
+    if (this.notificationPublisher) {
+      const adminUsers = await this.getAdminUsers();
+      for (const admin of adminUsers) {
+        await this.notificationPublisher.publish({
+          userId: admin.id,
+          module: 'ORDERS',
+          type: TECHNICAL_NOTIFICATION_EVENTS.ORDER_PENDING_CONFIRMATION,
+          title: `Pago Cubo aprobado #${event.orderNumber}`,
+          message: `El pedido #${event.orderNumber} confirmó su pago por ${event.totalAmount ?? '0.00'} ${event.currency || 'USD'}.`,
+          priority: NotificationPriority.HIGH,
+          referenceId: event.orderId,
+          referenceType: 'ORDER',
+          idempotencyKey: `${idempotencyBase}:payment-approved:admin:${admin.id}`,
+        });
+      }
+    }
+
+    return notified;
+  }
+
+  async handleOrderPaymentRejected(
+    event: CuboOrderDomainEventPayload,
+  ): Promise<boolean> {
+    let notified = false;
+    const idempotencyBase =
+      event.deduplicationKey || event.correlationId || event.eventId;
+
+    if (event.customerId) {
+      await this.customerNotificationsService.createOrderStatusNotification({
+        customerId: event.customerId,
+        orderId: event.orderId,
+        orderNumber: event.orderNumber,
+        newStatus: OrderStatus.CANCELLED,
+        oldStatus: OrderStatus.NEW,
+        idempotencyKey: `${idempotencyBase}:payment-rejected:customer`,
+      });
+      notified = true;
+    }
+
+    return notified;
   }
 }

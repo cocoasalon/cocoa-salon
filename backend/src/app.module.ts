@@ -11,6 +11,7 @@ import { CategoriesModule } from '../src/module/categories/categories.module';
 import { RolesModule } from '../src/module/roles/roles.module';
 import { PermissionsModule } from '../src/module/permissions/permissions.module';
 import { validate } from './env.validation';
+import { cuboConfig } from './config/cubo.config';
 import { SuppliersModule } from '../src/module/suppliers/suppliers.module';
 import { InventoryModule } from '../src/module/inventory/inventory.module';
 import { PurchasesModule } from '../src/module/purchases/purchases.module';
@@ -34,6 +35,7 @@ import { StorageModule } from './module/storage/storage.module';
     // Configuración de Variables de Entorno
     ConfigModule.forRoot({
       isGlobal: true,
+      load: [cuboConfig],
       validate,
     }),
 

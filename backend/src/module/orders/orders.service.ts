@@ -13,6 +13,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, EntityManager, IsNull, Brackets } from 'typeorm';
 import * as crypto from 'crypto';
+import Decimal from 'decimal.js';
 import { Order } from './entities/order.entity';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderItem } from './entities/order-item.entity';
@@ -31,7 +32,10 @@ import { OrderStateMachineService, OrderSideEffect } from './services/order-stat
 import { OrderCancellationCoordinatorService } from './services/order-cancellation-coordinator.service';
 import { OrderEventsPublisherService } from './services/order-events-publisher.service';
 import { OrderOutboxService } from './services/order-outbox.service';
-import { ORDER_STATUS_CHANGED } from './constants/order-events.constants';
+import {
+  ORDER_RECEIVED_PENDING_PAYMENT,
+  ORDER_STATUS_CHANGED,
+} from './constants/order-events.constants';
 import { InventoryEventsPublisherService } from '../inventory/services/inventory-events-publisher.service';
 import { InventoryStockEvent } from '../inventory/events/inventory-stock.event';
 import { TECHNICAL_NOTIFICATION_EVENTS } from '../notifications/constants/technical-events.constant';
@@ -39,6 +43,8 @@ import { CheckoutSource } from './enums/checkout-source.enum';
 import { CheckoutDto } from './dto/checkout.dto';
 import { DeliveryType } from './enums/delivery-type.enum';
 import { PaymentMethod } from '../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../payments/enums/payment-provider.enum';
+import { OrderErrorCode } from './enums/order-error-code.enum';
 import { Inventory } from '../inventory/entities/inventory.entity';
 import { InventoryStatus } from '../inventory/enums/inventory-status.enum';
 import { InventoryReservation } from '../inventory/entities/inventory-reservation.entity';
@@ -49,6 +55,14 @@ import { MovementType } from '../inventory/enums/movement-type.enum';
 import { MovementChannel } from '../inventory/enums/movement-channel.enum';
 import { Payment } from '../payments/entities/payment.entity';
 import { PaymentStatus } from '../payments/enums/payment-status.enum';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../payments/entities/payment-attempt.entity';
+import {
+  CuboService,
+  GenerateCuboOneUseLinkInput,
+} from '../payments/providers/cubo/cubo.service';
 import { CustomerAddress } from '../customers/entities/customer-address.entity';
 import { Cart } from '../cart/entities/cart.entity';
 import { CheckoutIdempotency } from './entities/checkout-idempotency.entity';
@@ -111,6 +125,8 @@ export class OrdersService {
     private readonly inventoryAvailabilityService?: InventoryAvailabilityService,
     @Optional()
     private readonly legalAcceptanceService?: LegalAcceptanceService,
+    @Optional()
+    private readonly cuboService?: CuboService,
   ) {}
 
   public getPricingService(): OrderPricingService | undefined {
@@ -135,6 +151,68 @@ export class OrdersService {
 
   public getCancellationCoordinator(): OrderCancellationCoordinatorService {
     return this.cancellationCoordinator ?? new OrderCancellationCoordinatorService();
+  }
+
+  private resolveErpPaymentProjection(
+    order: Order,
+    payment?: Payment | null,
+    hasUncertainAttempt = false,
+  ): {
+    isConfirmedSale: boolean;
+    erpPaymentState:
+      | 'PAID'
+      | 'PENDING_PAYMENT'
+      | 'IN_REVIEW'
+      | 'REFUND_PENDING'
+      | 'REFUNDED'
+      | 'REFUND_FAILED'
+      | 'VOIDED';
+  } {
+    const isCubo =
+      payment?.paymentMethod === PaymentMethod.CUBO ||
+      payment?.provider === PaymentProvider.CUBO;
+
+    if (!payment) {
+      return {
+        isConfirmedSale:
+          order.status !== OrderStatus.CANCELLED &&
+          order.status !== OrderStatus.NEW,
+        erpPaymentState: 'PENDING_PAYMENT',
+      };
+    }
+
+    if (payment.status === PaymentStatus.APPROVED) {
+      return { isConfirmedSale: true, erpPaymentState: 'PAID' };
+    }
+    if (payment.status === PaymentStatus.REFUND_PENDING) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUND_PENDING' };
+    }
+    if (payment.status === PaymentStatus.REFUNDED) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUNDED' };
+    }
+    if (payment.status === PaymentStatus.REFUND_FAILED) {
+      return { isConfirmedSale: false, erpPaymentState: 'REFUND_FAILED' };
+    }
+    if (
+      payment.status === PaymentStatus.CANCELLED ||
+      payment.status === PaymentStatus.FAILED
+    ) {
+      return { isConfirmedSale: false, erpPaymentState: 'VOIDED' };
+    }
+
+    if (isCubo) {
+      return {
+        isConfirmedSale: false,
+        erpPaymentState: hasUncertainAttempt ? 'IN_REVIEW' : 'PENDING_PAYMENT',
+      };
+    }
+
+    return {
+      isConfirmedSale:
+        order.status !== OrderStatus.CANCELLED &&
+        order.status !== OrderStatus.NEW,
+      erpPaymentState: 'PENDING_PAYMENT',
+    };
   }
 
   async findAllForAdmin(query: FindAdminOrdersQueryDto) {
@@ -178,6 +256,31 @@ export class OrdersService {
     const paymentByOrder = new Map(
       payments.map((payment) => [payment.orderId, payment]),
     );
+    const uncertainPaymentIds = new Set<string>();
+    const cuboPaymentIds = payments
+      .filter(
+        (p) =>
+          p.paymentMethod === PaymentMethod.CUBO ||
+          p.provider === PaymentProvider.CUBO,
+      )
+      .map((p) => p.id);
+    if (cuboPaymentIds.length > 0) {
+      try {
+        const uncertainAttempts = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .find({
+            where: {
+              paymentId: In(cuboPaymentIds),
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        for (const att of uncertainAttempts || []) {
+          uncertainPaymentIds.add(att.paymentId);
+        }
+      } catch {
+        // Compatibilidad con mocks sin repositorio PaymentAttempt
+      }
+    }
 
     const statusCounts = await this.orderRepository
       .createQueryBuilder('order')
@@ -192,28 +295,53 @@ export class OrdersService {
     return {
       success: true,
       data: {
-        items: orders.map((order) => ({
-          id: order.id,
-          orderNumber: order.orderNumber,
-          customerName:
-            order.customerName || order.guestCustomer?.name || 'Cliente',
-          customerEmail:
-            order.customerEmail || order.guestCustomer?.email || null,
-          createdAt: order.createdAt,
-          total: order.totalAmount,
-          deliveryType: order.delivery?.deliveryType || order.deliveryMethod,
-          status: order.status,
-          customerType: order.customerId ? 'REGISTERED' : 'GUEST',
-        legalAcceptances: order.contactSnapshot?.legalAcceptances || [],
-          paymentMethod: paymentByOrder.get(order.id)?.paymentMethod || null,
-          paymentStatus: paymentByOrder.get(order.id)?.status || null,
-        })),
+        items: orders.map((order) => {
+          const payment = paymentByOrder.get(order.id) || null;
+          const projection = this.resolveErpPaymentProjection(
+            order,
+            payment,
+            payment ? uncertainPaymentIds.has(payment.id) : false,
+          );
+          return {
+            id: order.id,
+            orderNumber: order.orderNumber,
+            customerName:
+              order.customerName || order.guestCustomer?.name || 'Cliente',
+            customerEmail:
+              order.customerEmail || order.guestCustomer?.email || null,
+            createdAt: order.createdAt,
+            total: order.totalAmount,
+            deliveryType: order.delivery?.deliveryType || order.deliveryMethod,
+            status: order.status,
+            customerType: order.customerId ? 'REGISTERED' : 'GUEST',
+            legalAcceptances: order.contactSnapshot?.legalAcceptances || [],
+            paymentMethod: payment?.paymentMethod || null,
+            paymentStatus: payment?.status || null,
+            isConfirmedSale: projection.isConfirmedSale,
+            erpPaymentState: projection.erpPaymentState,
+          };
+        }),
         summary: {
           newOrders: counts[OrderStatus.NEW] || 0,
           inProcess:
             (counts[OrderStatus.PENDING] || 0) +
             (counts[OrderStatus.READY_FOR_PICKUP] || 0),
           onRoute: counts[OrderStatus.ON_ROUTE] || 0,
+          pendingCuboPayment: orders.filter((order) => {
+            const p = paymentByOrder.get(order.id);
+            return (
+              (p?.paymentMethod === PaymentMethod.CUBO ||
+                p?.provider === PaymentProvider.CUBO) &&
+              p?.status === PaymentStatus.PENDING
+            );
+          }).length,
+          confirmedSales: orders.filter(
+            (order) =>
+              this.resolveErpPaymentProjection(
+                order,
+                paymentByOrder.get(order.id) || null,
+              ).isConfirmedSale,
+          ).length,
         },
         meta: {
           page,
@@ -275,12 +403,40 @@ export class OrdersService {
         );
     }
 
+    let hasUncertainAttempt = false;
+    if (
+      payment &&
+      (payment.paymentMethod === PaymentMethod.CUBO ||
+        payment.provider === PaymentProvider.CUBO)
+    ) {
+      try {
+        const uncertain = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .findOne({
+            where: {
+              paymentId: payment.id,
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        hasUncertainAttempt = Boolean(uncertain);
+      } catch {
+        hasUncertainAttempt = false;
+      }
+    }
+    const erpProjection = this.resolveErpPaymentProjection(
+      order,
+      payment,
+      hasUncertainAttempt,
+    );
+
     return {
       success: true,
       data: {
         ...order,
         guestOrderAccessTokenHash: undefined,
         customerType: order.customerId ? 'REGISTERED' : 'GUEST',
+        isConfirmedSale: erpProjection.isConfirmedSale,
+        erpPaymentState: erpProjection.erpPaymentState,
         legalAcceptances,
         buyer: {
           fullName:
@@ -293,6 +449,7 @@ export class OrdersService {
         payment: payment
           ? {
               method: payment.paymentMethod,
+              provider: payment.provider || null,
               status: payment.status,
               amount: payment.amount,
               cardLastFour: payment.cardLastFour || null,
@@ -318,6 +475,19 @@ export class OrdersService {
       branchId,
       delivery,
     } = createOrderDto;
+
+    const rawCreate = createOrderDto as Record<string, any>;
+    if (
+      (rawCreate.paymentMethod !== undefined &&
+        rawCreate.paymentMethod !== PaymentMethod.CUBO) ||
+      rawCreate.card !== undefined ||
+      rawCreate.simulateSuccess !== undefined
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
+      });
+    }
 
     // Validación de identidad: prevenir suplantación de customerId (IDOR)
     if (authenticatedUserId) {
@@ -694,19 +864,22 @@ export class OrdersService {
       items,
       contact,
       delivery,
-      paymentMethod,
-      card,
       saveAddress,
     } = checkoutDto;
+    const rawDto = checkoutDto as Record<string, any>;
+    const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
 
-    // 1. Validar combinación prohibida de método de pago y tipo de entrega
     if (
-      paymentMethod === PaymentMethod.PAY_AT_STORE &&
-      delivery.deliveryType === DeliveryType.HOME_DELIVERY
+      paymentMethod !== PaymentMethod.CUBO ||
+      rawDto.card !== undefined ||
+      rawDto.simulateSuccess !== undefined ||
+      rawDto.cardNumber !== undefined ||
+      rawDto.cvv !== undefined ||
+      rawDto.cardHolder !== undefined
     ) {
       throw new BadRequestException({
-        message: 'Combinación de método de pago y tipo de entrega no permitida',
-        code: 'INVALID_PAYMENT_COMBINATION',
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
       });
     }
 
@@ -827,7 +1000,14 @@ export class OrdersService {
       }
     }
 
-    // 5. Validación e inicio de adquisición de Idempotencia
+    // 5. Validación e inicio de adquisición de Idempotencia vinculada al actor
+    const actorScope =
+      customerId || userId
+        ? `user:${customerId || userId}`
+        : xCartToken?.trim()
+          ? `guest_token:${hashGuestToken(xCartToken.trim())}`
+          : `guest_email:${checkoutDto.contact?.email?.trim().toLowerCase() || 'anonymous'}`;
+
     const requestHash = this.generateRequestHash(
       checkoutDto,
       customerId || userId,
@@ -848,39 +1028,16 @@ export class OrdersService {
     });
 
     if (existing) {
-      if (existing.requestHash !== requestHash) {
-        throw new BadRequestException({
-          success: false,
-          code: 'IDEMPOTENCY_KEY_REUSED',
-          message:
-            'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
-          error: {
-            code: 'IDEMPOTENCY_KEY_REUSED',
-            message:
-              'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
-          },
-        });
-      }
-      if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
-        throw new ConflictException({
-          success: false,
-          code: 'CHECKOUT_ALREADY_PROCESSING',
-          message:
-            'El checkout asociado a esta solicitud todavía está siendo procesado',
-          error: {
-            code: 'CHECKOUT_ALREADY_PROCESSING',
-            message:
-              'El checkout asociado a esta solicitud todavía está siendo procesado',
-          },
-        });
-      }
-      if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
-        return existing.response;
-      }
+      return await this.resolveExistingIdempotency(
+        existing,
+        requestHash,
+        actorScope,
+      );
     }
 
     let createdOrder: Order | undefined;
     let checkoutCorrelationId: string | null = null;
+    let postCommitCuboInput: GenerateCuboOneUseLinkInput | null = null;
     const updatedInventories: { inventory: Inventory; productId: string }[] = [];
 
     try {
@@ -924,6 +1081,7 @@ export class OrdersService {
               source,
               cartId,
               customerId,
+              actorScope,
               cartSnapshot: (checkoutDto.items || []) as any,
               status: CheckoutIdempotencyStatus.PROCESSING,
               expiresAt,
@@ -1052,11 +1210,11 @@ export class OrdersService {
           });
         }
 
-        // Calcular plazo de pago a 3 días (72 horas) para PAY_AT_STORE
-        const paymentDeadline =
-          paymentMethod === PaymentMethod.PAY_AT_STORE
-            ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
-            : null;
+        // Ventana provisional conservadora para flujo Cubo (no usa la ventana de 72h de PAY_AT_STORE)
+        const paymentDeadline = new Date(
+          Date.now() +
+            CHECKOUT_CONFIG.CUBO_PROVISIONAL_RESERVATION_MINUTES * 60 * 1000,
+        );
 
         // Validación y resolución estricta de la sucursal dentro de la transacción final
         let pickupBranch: Branch | null = null;
@@ -1128,6 +1286,7 @@ export class OrdersService {
             phone: phoneClean,
             dui: contact.dui || null,
             legalAcceptances: checkoutDto.legalAcceptances || [],
+            checkoutSource: source,
             ...(pickupSnapshot ? { pickupSnapshot } : {}),
           },
         });
@@ -1201,7 +1360,34 @@ export class OrdersService {
           reservedStock?: number;
         }[] = [];
 
-        for (const itemDto of itemsToProcess) {
+        // Ordenar líneas determinísticamente por (variantId, branchId) ascendente antes de adquirir bloqueos pesimistas (evita deadlocks)
+        const lockBranchKey = String(delivery?.branchId || '');
+        const sortedItemsToProcess = [...itemsToProcess].sort((a, b) => {
+          const variantCmp = String(a.variantId || '').localeCompare(
+            String(b.variantId || ''),
+          );
+          if (variantCmp !== 0) return variantCmp;
+          return lockBranchKey.localeCompare(lockBranchKey);
+        });
+
+        for (const itemDto of sortedItemsToProcess) {
+          if (
+            !itemDto.variantId ||
+            typeof itemDto.variantId !== 'string' ||
+            !itemDto.variantId.trim()
+          ) {
+            throw new BadRequestException({
+              code: 'VARIANT_ID_REQUIRED',
+              message: 'Cada ítem del checkout debe especificar un variantId válido.',
+            });
+          }
+          if (!Number.isInteger(itemDto.quantity) || itemDto.quantity < 1) {
+            throw new BadRequestException({
+              code: 'INVALID_QUANTITY',
+              message: 'La cantidad de cada ítem debe ser un entero mayor o igual a 1.',
+            });
+          }
+
           const variant = await tx.findOne(ProductVariantConfig, {
             where: { id: itemDto.variantId },
             relations: ['product', 'product.inventory', 'inventoryDetail'],
@@ -1480,9 +1666,18 @@ export class OrdersService {
           order.items.push(orderItem);
         }
 
-        // E. Si viene de CART, vaciar el carrito
-        if (source === CheckoutSource.CART && userCart) {
-          await tx.delete(CartItem, { cart: { id: userCart.id } });
+        // E. Conservar CartItem intactos en creación pendiente CUBO y guardar snapshot de origen para limpieza quirúrgica al confirmar
+        if (source === CheckoutSource.CART) {
+          order.contactSnapshot = {
+            ...(order.contactSnapshot || {}),
+            checkoutSource: CheckoutSource.CART,
+            cartId: userCart?.id ?? null,
+            purchasedCartItems: loadedItemsData.map((loaded) => ({
+              variantId: loaded.itemDto.variantId,
+              productId: loaded.product.id,
+              quantity: loaded.itemDto.quantity,
+            })),
+          };
         }
 
         // F. Cálculo de totales
@@ -1534,17 +1729,15 @@ export class OrdersService {
         }
 
         // I. Aplicar comportamiento de inventario según paymentMethod (Requerimientos 3 y 4)
-        for (const loaded of loadedItemsData) {
+        for (let idx = 0; idx < loadedItemsData.length; idx++) {
+          const loaded = loadedItemsData[idx];
           const { product, inventory, inventoryDetail, itemDto } = loaded;
 
-          if (paymentMethod === PaymentMethod.PAY_AT_STORE) {
-            // PAY_AT_STORE -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante
-            const matchingOrderItem = savedOrder.items?.find(
-              (oi) =>
-                oi.sku === inventoryDetail.sku ||
-                (oi.size === inventoryDetail.size &&
-                  oi.color === inventoryDetail.color),
-            );
+          if (paymentMethod === PaymentMethod.CUBO) {
+            // Pago pendiente CUBO -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante (sin fallback por color)
+            const matchingOrderItem =
+              savedOrder.items?.[idx] ??
+              savedOrder.items?.find((oi) => oi.sku === inventoryDetail.sku);
 
             if (this.inventoryAvailabilityService) {
               await this.inventoryAvailabilityService.reserveVariantStock(
@@ -1683,41 +1876,36 @@ export class OrdersService {
         }
         await tx.save(OrderDelivery, orderDelivery);
 
-        // Evaluar resultado de pago simulado para CARD (Requerimiento 1, 3, 4)
-        if (
-          paymentMethod === PaymentMethod.CARD &&
-          card?.simulateSuccess === false
-        ) {
-          throw new BadRequestException({
-            success: false,
-            error: {
-              code: 'PAYMENT_FAILED',
-              message:
-                'El pago con tarjeta fue rechazado por la entidad emisora',
-            },
-          });
-        }
-
-        const initialPaymentStatus =
-          paymentMethod === PaymentMethod.CARD
-            ? PaymentStatus.APPROVED
-            : PaymentStatus.PENDING;
-
-        // K. Crear pago asociado con metadatos permitidos (sin PAN ni CVV)
+        // K. Crear pago asociado exclusivo CUBO en estado PENDING (sin PAN, CVV, simulación ni aprobación anticipada)
         const payment = tx.create(Payment, {
           orderId: savedOrder.id,
-          paymentMethod,
+          paymentMethod: PaymentMethod.CUBO,
+          provider: PaymentProvider.CUBO,
           amount: savedOrder.totalAmount,
-          status: initialPaymentStatus,
-          cardLastFour: card?.cardLastFour || null,
-          cardBrand: card?.cardBrand || null,
+          currency: 'USD',
+          status: PaymentStatus.PENDING,
+          cardLastFour: null,
+          cardBrand: null,
           externalReference: checkoutCorrelationId,
-          approvedAt:
-            initialPaymentStatus === PaymentStatus.APPROVED ? new Date() : null,
-          responseCode:
-            initialPaymentStatus === PaymentStatus.APPROVED ? '200' : 'PENDING',
+          approvedAt: null,
+          failedAt: null,
+          responseCode: null,
         });
-        await tx.save(Payment, payment);
+        const savedPayment = await tx.save(Payment, payment);
+
+        // K2. Persistir PaymentAttempt inicial PENDING dentro de la misma transacción local pre-red
+        const expectedAmountCents = new Decimal(savedOrder.totalAmount)
+          .mul(100)
+          .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+          .toNumber();
+
+        const initialAttempt = tx.create(PaymentAttempt, {
+          paymentId: savedPayment.id,
+          expectedAmountCents,
+          currency: 'USD',
+          status: PaymentAttemptStatus.PENDING,
+        });
+        const savedAttempt = await tx.save(PaymentAttempt, initialAttempt);
 
         // J. Guardar dirección permanente si corresponde
         if (
@@ -1745,46 +1933,78 @@ export class OrdersService {
           await tx.save(CustomerAddress, address);
         }
 
-        // K. Si source = CART, vaciar/marcar el carrito como CHECKED_OUT (Requerimiento 11 y 12)
-        if (source === CheckoutSource.CART && userCart) {
-          await tx.delete(CartItem, { cart: { id: userCart.id } });
-        }
+        // K. En creación pendiente CUBO se conservan los CartItem intactos hasta confirmación autoritativa
 
-        // L. Actualizar métricas de Customer una sola vez con marca de conteo (Requerimientos 13 y 14)
-        if (customerId && !savedOrder.customerMetricsCountedAt) {
-          savedOrder.customerMetricsCountedAt = new Date();
-          await tx.save(Order, savedOrder);
-
-          const userObj = await tx.findOne(Customer, {
-            where: { id: customerId },
+        // L. En creación pendiente CUBO NO se incrementan métricas de gasto/órdenes pagadas del Customer ni se aprueba pago
+        if (this.outboxService) {
+          await this.outboxService.enqueue(tx, {
+            aggregateId: savedOrder.id,
+            eventType: ORDER_RECEIVED_PENDING_PAYMENT,
+            deduplicationKey: `${savedOrder.id}:${ORDER_RECEIVED_PENDING_PAYMENT}`,
+            correlationId: checkoutCorrelationId ?? null,
+            payload: {
+              eventId: crypto.randomUUID(),
+              orderId: savedOrder.id,
+              orderNumber: savedOrder.orderNumber,
+              customerId: savedOrder.customerId ?? null,
+              status: OrderStatus.NEW,
+              totalAmount: savedOrder.totalAmount,
+              currency: 'USD',
+            },
           });
-          if (userObj) {
-            userObj.totalOrders = Number(userObj.totalOrders || 0) + 1;
-            const currentSpent = Number(userObj.totalSpent || 0);
-            const orderTotal = Number(savedOrder.totalAmount || 0);
-            userObj.totalSpent = (currentSpent + orderTotal).toFixed(2);
-            userObj.lastOrderAt = savedOrder.createdAt || new Date();
-            await tx.save(Customer, userObj);
-          }
         }
 
         if (rawGuestAccessToken) {
           (savedOrder as any).guestOrderAccessToken = rawGuestAccessToken;
         }
 
-        // M. Construir y guardar responseBody inmutable en la Idempotencia (Requerimientos 15, 16 y 17)
+        postCommitCuboInput = {
+          order: {
+            id: savedOrder.id,
+            orderNumber: savedOrder.orderNumber,
+            totalAmount: savedOrder.totalAmount,
+          },
+          payment: {
+            id: savedPayment.id,
+            amount: savedPayment.amount,
+            currency: savedPayment.currency || 'USD',
+          },
+          contact: {
+            fullName: savedOrder.customerName,
+            email: savedOrder.customerEmail,
+            phone: savedOrder.customerPhone || contact.phone,
+          },
+          items: loadedItemsData.map((loaded) => ({
+            name: loaded.product.commercialName || 'Producto COCOA',
+            quantity: loaded.itemDto.quantity,
+            unitPrice: loaded.effectivePrice.toFixed(2),
+          })),
+          shippingTotal: savedOrder.deliveryCost,
+          globalDiscountTotal: '0.00',
+          correlationId: checkoutCorrelationId ?? undefined,
+          existingAttemptId: savedAttempt.id,
+        };
+
+        // M. Construir y guardar responseBody sanitizado en la Idempotencia (excluye guestOrderAccessToken)
         const responseBody = {
           success: true,
           data: {
+            orderId: savedOrder.id,
             orderNumber: savedOrder.orderNumber,
             status: savedOrder.status,
             paymentMethod,
             paymentStatus: payment.status,
+            attemptId: savedAttempt.id,
+            linkStatus: 'GENERATING' as 'GENERATING' | 'AVAILABLE',
+            paymentUrl: null as string | null,
+            expiresAt: null as string | null,
             paymentDeadline: savedOrder.paymentDeadline
               ? savedOrder.paymentDeadline.toISOString()
               : null,
             subtotal: savedOrder.subtotal,
+            discount: savedOrder.discountTotal,
             discountTotal: savedOrder.discountTotal,
+            shippingCost: savedOrder.deliveryCost,
             shippingTotal: savedOrder.deliveryCost,
             total: savedOrder.totalAmount,
             ...(rawGuestAccessToken
@@ -1793,16 +2013,27 @@ export class OrdersService {
           },
         };
 
+        const sanitizedCachedData = { ...responseBody.data };
+        delete (sanitizedCachedData as any).guestOrderAccessToken;
+        const sanitizedCachedResponse = {
+          success: true,
+          data: sanitizedCachedData,
+        };
+        const txIdempotencyStatus = this.cuboService
+          ? CheckoutIdempotencyStatus.LINK_PENDING
+          : CheckoutIdempotencyStatus.COMPLETED;
+
         if (normalizedIdempotencyKey) {
           if (typeof tx.update === 'function') {
             await tx.update(
               CheckoutIdempotency,
               { key: normalizedIdempotencyKey },
               {
-                status: CheckoutIdempotencyStatus.COMPLETED,
+                status: txIdempotencyStatus,
                 orderId: savedOrder.id,
+                attemptId: savedAttempt.id,
                 calculatedTotal: savedOrder.totalAmount,
-                response: responseBody as any,
+                response: sanitizedCachedResponse as any,
               },
             );
           } else if (typeof tx.findOne === 'function') {
@@ -1810,10 +2041,11 @@ export class OrdersService {
               where: { key: normalizedIdempotencyKey },
             });
             if (idemp) {
-              idemp.status = CheckoutIdempotencyStatus.COMPLETED;
+              idemp.status = txIdempotencyStatus;
               idemp.orderId = savedOrder.id;
+              idemp.attemptId = savedAttempt.id;
               idemp.calculatedTotal = savedOrder.totalAmount;
-              idemp.response = responseBody as any;
+              idemp.response = sanitizedCachedResponse as any;
               await tx.save(CheckoutIdempotency, idemp);
             }
           }
@@ -1841,6 +2073,37 @@ export class OrdersService {
 
         return responseBody;
       });
+
+      if (this.cuboService && postCommitCuboInput) {
+        const cuboLink =
+          await this.cuboService.generateOneUseLink(postCommitCuboInput);
+        if (result?.data) {
+          const dataObj = result.data as Record<string, any>;
+          dataObj.attemptId = cuboLink.attemptId;
+          dataObj.linkStatus = 'AVAILABLE';
+          dataObj.paymentUrl = cuboLink.redirectUrl;
+          dataObj.redirectUrl = cuboLink.redirectUrl;
+          dataObj.expiresAt = null;
+        }
+        if (
+          normalizedIdempotencyKey &&
+          typeof this.idempotencyRepository?.update === 'function'
+        ) {
+          const completedData = { ...(result?.data || {}) };
+          delete (completedData as any).guestOrderAccessToken;
+          await this.idempotencyRepository.update(
+            { key: normalizedIdempotencyKey },
+            {
+              status: CheckoutIdempotencyStatus.COMPLETED,
+              attemptId: cuboLink.attemptId,
+              response: {
+                success: true,
+                data: completedData,
+              } as any,
+            },
+          );
+        }
+      }
 
       if (this.outboxService) {
         this.outboxService.processPendingEvents().catch(() => {});
@@ -1875,39 +2138,206 @@ export class OrdersService {
           where: { key: normalizedIdempotencyKey },
         });
         if (existing) {
-          if (existing.requestHash !== requestHash) {
-            throw new BadRequestException({
-              success: false,
-              code: 'IDEMPOTENCY_KEY_REUSED',
-              message:
-                'La Idempotency-Key ya ha sido utilizada con un payload diferente.',
-              error: {
-                code: 'IDEMPOTENCY_KEY_REUSED',
-                message:
-                  'La Idempotency-Key ya ha sido utilizada con un payload diferente.',
-              },
-            });
-          }
-          if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
-            throw new ConflictException({
-              success: false,
-              code: 'CHECKOUT_ALREADY_PROCESSING',
-              message:
-                'El checkout asociado a esta solicitud todavía está siendo procesado.',
-              error: {
-                code: 'CHECKOUT_ALREADY_PROCESSING',
-                message:
-                  'El checkout asociado a esta solicitud todavía está siendo procesado.',
-              },
-            });
-          }
-          if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
-            return existing.response;
-          }
+          return await this.resolveExistingIdempotency(
+            existing,
+            requestHash,
+            actorScope,
+          );
         }
       }
       throw err;
     }
+  }
+
+  private sanitizeCachedResponse(response: any): any {
+    if (!response || typeof response !== 'object') return response;
+    if (!response.data || typeof response.data !== 'object') return response;
+    const sanitizedData = { ...response.data };
+    delete sanitizedData.guestOrderAccessToken;
+    return {
+      ...response,
+      data: sanitizedData,
+    };
+  }
+
+  private async resolveExistingIdempotency(
+    existing: CheckoutIdempotency,
+    requestHash: string,
+    actorScope: string,
+  ): Promise<any> {
+    if (existing.actorScope && existing.actorScope !== actorScope) {
+      throw new ConflictException({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_ACTOR_MISMATCH',
+        message:
+          'La Idempotency-Key pertenece a otro usuario o sesión.',
+        error: {
+          code: 'IDEMPOTENCY_KEY_ACTOR_MISMATCH',
+          message:
+            'La Idempotency-Key pertenece a otro usuario o sesión.',
+        },
+      });
+    }
+
+    if (existing.requestHash !== requestHash) {
+      throw new BadRequestException({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message:
+          'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+        error: {
+          code: 'IDEMPOTENCY_KEY_REUSED',
+          message:
+            'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+        },
+      });
+    }
+
+    if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
+      throw new ConflictException({
+        success: false,
+        code: 'CHECKOUT_ALREADY_PROCESSING',
+        message:
+          'El checkout asociado a esta solicitud todavía está siendo procesado',
+        error: {
+          code: 'CHECKOUT_ALREADY_PROCESSING',
+          message:
+            'El checkout asociado a esta solicitud todavía está siendo procesado',
+        },
+      });
+    }
+
+    if (existing.status === CheckoutIdempotencyStatus.LINK_PENDING) {
+      const attempt =
+        existing.attemptId &&
+        typeof this.orderRepository.manager?.findOne === 'function'
+          ? await this.orderRepository.manager.findOne(PaymentAttempt, {
+              where: { id: existing.attemptId },
+            })
+          : null;
+
+      if (
+        attempt?.status === PaymentAttemptStatus.ACTIVE &&
+        attempt.redirectUrl &&
+        (!attempt.expiresAt || attempt.expiresAt > new Date())
+      ) {
+        const base = this.sanitizeCachedResponse(existing.response || { success: true, data: {} });
+        const healedResponse = {
+          ...base,
+          data: {
+            ...(base?.data || {}),
+            attemptId: attempt.id,
+            linkStatus: 'AVAILABLE',
+            paymentUrl: attempt.redirectUrl,
+            redirectUrl: attempt.redirectUrl,
+            expiresAt: attempt.expiresAt ? attempt.expiresAt.toISOString() : null,
+          },
+        };
+        if (typeof this.idempotencyRepository?.update === 'function') {
+          await this.idempotencyRepository.update(
+            { key: existing.key },
+            {
+              status: CheckoutIdempotencyStatus.COMPLETED,
+              attemptId: attempt.id,
+              response: healedResponse,
+            },
+          );
+        }
+        return healedResponse;
+      }
+
+      if (attempt?.status === PaymentAttemptStatus.UNCERTAIN) {
+        throw new ConflictException({
+          success: false,
+          code: 'PAYMENT_ATTEMPT_UNCERTAIN',
+          message:
+            'El intento de pago previo quedó en estado incierto y requiere verificación antes de reemitir.',
+          error: {
+            code: 'PAYMENT_ATTEMPT_UNCERTAIN',
+            message:
+              'El intento de pago previo quedó en estado incierto y requiere verificación antes de reemitir.',
+          },
+        });
+      }
+
+      const isStale = existing.updatedAt
+        ? Date.now() - new Date(existing.updatedAt).getTime() >= 15000
+        : false;
+
+      if (
+        isStale &&
+        attempt?.status === PaymentAttemptStatus.PENDING &&
+        this.cuboService &&
+        existing.orderId
+      ) {
+        const order = await this.orderRepository.findOne({
+          where: { id: existing.orderId },
+          relations: ['items', 'items.product', 'payment'],
+        });
+        if (order && order.payment) {
+          const cuboLink = await this.cuboService.generateOneUseLink({
+            order: {
+              id: order.id,
+              orderNumber: order.orderNumber,
+              totalAmount: order.totalAmount,
+            },
+            payment: {
+              id: order.payment.id,
+              amount: order.payment.amount,
+              currency: order.payment.currency || 'USD',
+            },
+            contact: {
+              fullName: order.customerName,
+              email: order.customerEmail,
+              phone: order.customerPhone || '+50370000000',
+            },
+            items: (order.items || []).map((it) => ({
+              name: it.product?.commercialName || 'Producto COCOA',
+              quantity: it.quantity,
+              unitPrice: Number(it.unitPrice).toFixed(2),
+            })),
+            shippingTotal: order.deliveryCost,
+            globalDiscountTotal: '0.00',
+            existingAttemptId: attempt.id,
+          });
+          const base = this.sanitizeCachedResponse(existing.response || { success: true, data: {} });
+          const completedResponse = {
+            ...base,
+            data: {
+              ...(base?.data || {}),
+              attemptId: cuboLink.attemptId,
+              linkStatus: 'AVAILABLE',
+              paymentUrl: cuboLink.redirectUrl,
+              redirectUrl: cuboLink.redirectUrl,
+              expiresAt: null,
+            },
+          };
+          if (typeof this.idempotencyRepository?.update === 'function') {
+            await this.idempotencyRepository.update(
+              { key: existing.key },
+              {
+                status: CheckoutIdempotencyStatus.COMPLETED,
+                attemptId: cuboLink.attemptId,
+                response: completedResponse,
+              },
+            );
+          }
+          return completedResponse;
+        }
+      }
+
+      throw new ConflictException({
+        success: false,
+        code: 'CHECKOUT_IN_PROGRESS',
+        message: 'La emisión del enlace de pago está en progreso.',
+        error: {
+          code: 'CHECKOUT_IN_PROGRESS',
+          message: 'La emisión del enlace de pago está en progreso.',
+        },
+      });
+    }
+
+    return this.sanitizeCachedResponse(existing.response);
   }
 
   private generateRequestHash(
@@ -2703,6 +3133,21 @@ export class OrdersService {
     userId?: string,
     xCartToken?: string,
   ): Promise<any> {
+    const rawDto = checkoutDto as Record<string, any>;
+    const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
+    if (
+      paymentMethod !== PaymentMethod.CUBO ||
+      rawDto.card !== undefined ||
+      rawDto.simulateSuccess !== undefined ||
+      rawDto.cardNumber !== undefined ||
+      rawDto.cvv !== undefined
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
+      });
+    }
+
     if (this.pricingService) {
       return this.pricingService.checkoutPreview(
         checkoutDto,
@@ -2712,18 +3157,7 @@ export class OrdersService {
       );
     }
 
-    const { source, items, contact, delivery, paymentMethod } = checkoutDto;
-
-    // 1. Validar combinación prohibida de método de pago y tipo de entrega
-    if (
-      paymentMethod === PaymentMethod.PAY_AT_STORE &&
-      delivery.deliveryType === DeliveryType.HOME_DELIVERY
-    ) {
-      throw new BadRequestException({
-        message: 'Combinación de método de pago y tipo de entrega no permitida',
-        code: 'INVALID_PAYMENT_COMBINATION',
-      });
-    }
+    const { source, items, contact, delivery } = checkoutDto;
 
     // 2. Normalizar y validar datos de contacto
     const emailNormal = contact.email.trim().toLowerCase();
@@ -3428,6 +3862,38 @@ export class OrdersService {
           continue;
         }
 
+        const isCuboPayment =
+          payment &&
+          (payment.paymentMethod === PaymentMethod.CUBO ||
+            payment.provider === PaymentProvider.CUBO);
+
+        if (isCuboPayment && payment && typeof tx.find === 'function') {
+          const attempts = await tx.find(PaymentAttempt, {
+            where: { paymentId: payment.id },
+          });
+          const hasBlockingAttempt = (attempts || []).some(
+            (att) =>
+              att.status === PaymentAttemptStatus.SUCCEEDED ||
+              att.status === PaymentAttemptStatus.UNCERTAIN ||
+              (att.status === PaymentAttemptStatus.ACTIVE &&
+                (!att.expiresAt || att.expiresAt > now)),
+          );
+          if (hasBlockingAttempt) {
+            continue;
+          }
+
+          for (const att of attempts || []) {
+            if (
+              att.status === PaymentAttemptStatus.ACTIVE &&
+              att.expiresAt &&
+              att.expiresAt <= now
+            ) {
+              att.status = PaymentAttemptStatus.EXPIRED;
+              await tx.save(PaymentAttempt, att);
+            }
+          }
+        }
+
         // Liberación idempotente de reservas de inventario
         await this.releaseOrderReservations(expiredOrder.id, tx);
 
@@ -3570,13 +4036,38 @@ export class OrdersService {
       financialStatus = 'UNPAID';
     }
 
+    const isCuboPayment =
+      payment?.paymentMethod === PaymentMethod.CUBO ||
+      payment?.provider === PaymentProvider.CUBO;
+    let hasUncertainAttempt = false;
+    if (isCuboPayment && payment && payment.status === PaymentStatus.PENDING) {
+      try {
+        const uncertain = await this.orderRepository.manager
+          .getRepository(PaymentAttempt)
+          .findOne({
+            where: {
+              paymentId: payment.id,
+              status: PaymentAttemptStatus.UNCERTAIN,
+            },
+          });
+        hasUncertainAttempt = Boolean(uncertain);
+      } catch {
+        hasUncertainAttempt = false;
+      }
+    }
+
     let stockStatus: 'RESTORED' | 'RESERVED' | 'DEDUCTED' | 'DELIVERED' =
       'DEDUCTED';
     if (order.status === OrderStatus.CANCELLED) {
       stockStatus = 'RESTORED';
     } else if (order.status === OrderStatus.DELIVERED) {
       stockStatus = 'DELIVERED';
-    } else if (order.status === OrderStatus.PENDING && !payment) {
+    } else if (
+      (order.status === OrderStatus.PENDING && !payment) ||
+      (isCuboPayment &&
+        order.status === OrderStatus.NEW &&
+        payment?.status === PaymentStatus.PENDING)
+    ) {
       stockStatus = 'RESERVED';
     } else {
       stockStatus = 'DEDUCTED';
@@ -3584,10 +4075,16 @@ export class OrdersService {
 
     const requiresOperationalIntervention =
       payment?.status === PaymentStatus.REFUND_FAILED ||
+      hasUncertainAttempt ||
       (order.status === OrderStatus.CANCELLED &&
         payment?.status === PaymentStatus.APPROVED);
 
     let summary = `Orden ${order.orderNumber} en estado ${order.status}.`;
+    if (isCuboPayment && payment?.status === PaymentStatus.PENDING) {
+      summary = hasUncertainAttempt
+        ? `Orden ${order.orderNumber} con pago Cubo en revisión (IN_REVIEW).`
+        : `Orden ${order.orderNumber} recibida pendiente de pago Cubo.`;
+    }
     if (order.status === OrderStatus.CANCELLED) {
       if (payment?.status === PaymentStatus.REFUND_FAILED) {
         summary = `Pedido cancelado y stock restablecido, pero el reembolso financiero falló (${payment.refundFailedReason || 'Error pasarela'}). Requiere intervención operativa.`;

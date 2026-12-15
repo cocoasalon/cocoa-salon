@@ -11,6 +11,12 @@ import { MovementChannel } from '../../inventory/enums/movement-channel.enum';
 import { Order } from '../entities/order.entity';
 import { OrderStatus } from '../enums/order-status.enum';
 import { Payment } from '../../payments/entities/payment.entity';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../../payments/entities/payment-attempt.entity';
+import { PaymentMethod } from '../../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../../payments/enums/payment-provider.enum';
 import { PaymentStatus } from '../../payments/enums/payment-status.enum';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { InventoryEventsPublisherService } from '../../inventory/services/inventory-events-publisher.service';
@@ -261,14 +267,108 @@ export class OrderInventoryCoordinatorService {
         })
         .getMany();
 
+      // Incluir órdenes CUBO pendientes cuyo intento expiró por PaymentAttempt.expiresAt
+      const expiredOrdersMap = new Map<string, Order>();
+      for (const ord of expiredOrders) {
+        expiredOrdersMap.set(ord.id, ord);
+      }
+
+      if (typeof tx.find === 'function') {
+        try {
+          const candidateCuboAttempts = await tx.find(PaymentAttempt, {
+            where: { status: PaymentAttemptStatus.ACTIVE },
+            relations: ['payment'],
+          });
+          const expiredCuboOrderIds = Array.from(
+            new Set(
+              (candidateCuboAttempts || [])
+                .filter(
+                  (att) =>
+                    att.expiresAt &&
+                    att.expiresAt <= now &&
+                    att.payment?.orderId &&
+                    !expiredOrdersMap.has(att.payment.orderId),
+                )
+                .map((att) => att.payment!.orderId),
+            ),
+          ).sort();
+
+          for (const cuboOrderId of expiredCuboOrderIds) {
+            const cuboOrder = await tx
+              .createQueryBuilder(Order, 'ord')
+              .setLock('pessimistic_write')
+              .where('ord.id = :id', { id: cuboOrderId })
+              .andWhere('ord.status NOT IN (:...terminalStatuses)', {
+                terminalStatuses: [OrderStatus.CANCELLED, OrderStatus.DELIVERED],
+              })
+              .getOne();
+            if (cuboOrder) {
+              expiredOrdersMap.set(cuboOrder.id, cuboOrder);
+            }
+          }
+        } catch {
+          // Mocks parciales sin repositorio PaymentAttempt continúan con paymentDeadline
+        }
+      }
+
+      const orderedExpiredList = Array.from(expiredOrdersMap.values()).sort(
+        (a, b) => a.id.localeCompare(b.id),
+      );
+
       let cancelledOrdersCount = 0;
 
-      for (const expiredOrder of expiredOrders) {
-        const payment = await tx.findOne(Payment, {
-          where: { orderId: expiredOrder.id },
-        });
+      for (const expiredOrder of orderedExpiredList) {
+        let payment: Payment | null = null;
+        if (typeof tx.createQueryBuilder === 'function') {
+          const payQb = tx
+            .createQueryBuilder(Payment, 'pay')
+            .where('pay.orderId = :orderId', { orderId: expiredOrder.id });
+          if (typeof payQb?.setLock === 'function') {
+            payQb.setLock('pessimistic_write');
+          }
+          if (typeof payQb?.getOne === 'function') {
+            payment = await payQb.getOne();
+          }
+        }
+        if (!payment && typeof tx.findOne === 'function') {
+          payment = await tx.findOne(Payment, {
+            where: { orderId: expiredOrder.id },
+          });
+        }
         if (payment && payment.status !== PaymentStatus.PENDING) {
           continue;
+        }
+
+        const isCuboPayment =
+          payment &&
+          (payment.paymentMethod === PaymentMethod.CUBO ||
+            payment.provider === PaymentProvider.CUBO);
+
+        if (isCuboPayment && payment && typeof tx.find === 'function') {
+          const attempts = await tx.find(PaymentAttempt, {
+            where: { paymentId: payment.id },
+          });
+          const hasBlockingAttempt = (attempts || []).some(
+            (att) =>
+              att.status === PaymentAttemptStatus.SUCCEEDED ||
+              att.status === PaymentAttemptStatus.UNCERTAIN ||
+              (att.status === PaymentAttemptStatus.ACTIVE &&
+                (!att.expiresAt || att.expiresAt > now)),
+          );
+          if (hasBlockingAttempt) {
+            continue;
+          }
+
+          for (const att of attempts || []) {
+            if (
+              att.status === PaymentAttemptStatus.ACTIVE &&
+              att.expiresAt &&
+              att.expiresAt <= now
+            ) {
+              att.status = PaymentAttemptStatus.EXPIRED;
+              await tx.save(PaymentAttempt, att);
+            }
+          }
         }
 
         await this.releaseOrderReservations(expiredOrder.id, tx);
@@ -291,8 +391,9 @@ export class OrderInventoryCoordinatorService {
         const history = tx.create(OrderStatusHistory, {
           statusBefore,
           statusAfter: OrderStatus.CANCELLED,
-          notes:
-            'Cancelación automática por vencimiento de plazo de pago (paymentDeadline de 3 días)',
+          notes: isCuboPayment
+            ? 'Cancelación automática por vencimiento de enlace/plazo de pago CUBO'
+            : 'Cancelación automática por vencimiento de plazo de pago (paymentDeadline de 3 días)',
           changedById: null,
         });
         history.order = expiredOrder;

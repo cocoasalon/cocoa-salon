@@ -612,8 +612,12 @@ describe('OrdersService', () => {
   describe('Concurrencia, Reintentos de Red e Idempotencia', () => {
     it('debe reutilizar de forma idempotente el pedido creado cuando se repite la misma Idempotency-Key', async () => {
       const validUuidKey = 'a0000000-0000-4000-8000-000000000001';
+      const cuboPickupFixture = {
+        ...PAY_AT_STORE_PICKUP_CHECKOUT_FIXTURE,
+        paymentMethod: PaymentMethod.CUBO,
+      };
       const requestHash = (ordersService as any).generateRequestHash(
-        PAY_AT_STORE_PICKUP_CHECKOUT_FIXTURE,
+        cuboPickupFixture,
         MOCK_CUSTOMER_USER.id,
       );
       const existingIdempotency = {
@@ -631,7 +635,7 @@ describe('OrdersService', () => {
       mockIdempotencyRepo.findOne.mockResolvedValue(existingIdempotency);
 
       const result = await ordersService.checkout(
-        PAY_AT_STORE_PICKUP_CHECKOUT_FIXTURE,
+        cuboPickupFixture,
         MOCK_CUSTOMER_USER.id,
         validUuidKey,
       );
@@ -658,7 +662,10 @@ describe('OrdersService', () => {
 
       await expect(
         pricingService.checkoutPreview(
-          PAY_AT_STORE_PICKUP_CHECKOUT_FIXTURE,
+          {
+            ...PAY_AT_STORE_PICKUP_CHECKOUT_FIXTURE,
+            paymentMethod: PaymentMethod.CUBO,
+          },
           MOCK_CUSTOMER_USER.id,
           undefined,
           mockOrderRepo.manager,
