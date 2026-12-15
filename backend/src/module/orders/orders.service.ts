@@ -1082,8 +1082,11 @@ export class OrdersService {
           });
         }
 
-        // Calcular plazo de pago a 3 días (72 horas) para pagos pendientes CUBO
-        const paymentDeadline = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+        // Ventana provisional conservadora para flujo Cubo (no usa la ventana de 72h de PAY_AT_STORE)
+        const paymentDeadline = new Date(
+          Date.now() +
+            CHECKOUT_CONFIG.CUBO_PROVISIONAL_RESERVATION_MINUTES * 60 * 1000,
+        );
 
         // Validación y resolución estricta de la sucursal dentro de la transacción final
         let pickupBranch: Branch | null = null;
@@ -1228,7 +1231,34 @@ export class OrdersService {
           reservedStock?: number;
         }[] = [];
 
-        for (const itemDto of itemsToProcess) {
+        // Ordenar líneas determinísticamente por (variantId, branchId) ascendente antes de adquirir bloqueos pesimistas (evita deadlocks)
+        const lockBranchKey = String(delivery?.branchId || '');
+        const sortedItemsToProcess = [...itemsToProcess].sort((a, b) => {
+          const variantCmp = String(a.variantId || '').localeCompare(
+            String(b.variantId || ''),
+          );
+          if (variantCmp !== 0) return variantCmp;
+          return lockBranchKey.localeCompare(lockBranchKey);
+        });
+
+        for (const itemDto of sortedItemsToProcess) {
+          if (
+            !itemDto.variantId ||
+            typeof itemDto.variantId !== 'string' ||
+            !itemDto.variantId.trim()
+          ) {
+            throw new BadRequestException({
+              code: 'VARIANT_ID_REQUIRED',
+              message: 'Cada ítem del checkout debe especificar un variantId válido.',
+            });
+          }
+          if (!Number.isInteger(itemDto.quantity) || itemDto.quantity < 1) {
+            throw new BadRequestException({
+              code: 'INVALID_QUANTITY',
+              message: 'La cantidad de cada ítem debe ser un entero mayor o igual a 1.',
+            });
+          }
+
           const variant = await tx.findOne(ProductVariantConfig, {
             where: { id: itemDto.variantId },
             relations: ['product', 'product.inventory', 'inventoryDetail'],
@@ -1561,17 +1591,15 @@ export class OrdersService {
         }
 
         // I. Aplicar comportamiento de inventario según paymentMethod (Requerimientos 3 y 4)
-        for (const loaded of loadedItemsData) {
+        for (let idx = 0; idx < loadedItemsData.length; idx++) {
+          const loaded = loadedItemsData[idx];
           const { product, inventory, inventoryDetail, itemDto } = loaded;
 
           if (paymentMethod === PaymentMethod.CUBO) {
-            // Pago pendiente CUBO -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante
-            const matchingOrderItem = savedOrder.items?.find(
-              (oi) =>
-                oi.sku === inventoryDetail.sku ||
-                (oi.size === inventoryDetail.size &&
-                  oi.color === inventoryDetail.color),
-            );
+            // Pago pendiente CUBO -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante (sin fallback por color)
+            const matchingOrderItem =
+              savedOrder.items?.[idx] ??
+              savedOrder.items?.find((oi) => oi.sku === inventoryDetail.sku);
 
             if (this.inventoryAvailabilityService) {
               await this.inventoryAvailabilityService.reserveVariantStock(
