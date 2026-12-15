@@ -330,4 +330,222 @@ export class CuboPaymentConfirmationService {
 
     return result;
   }
+
+  async handleRejectedPayment(input: {
+    paymentIntentToken: string;
+    referenceId?: string | null;
+    reason?: string | null;
+    event?: PaymentEvent | null;
+    correlationId?: string;
+  }): Promise<{
+    outcome: 'REJECTED' | 'ALREADY_REJECTED' | 'IGNORED_ALREADY_APPROVED';
+    attemptId: string;
+    paymentId: string;
+    orderId: string;
+  }> {
+    if (!this.dataSource) {
+      throw new BadRequestException({
+        code: 'CUBO_DATASOURCE_UNAVAILABLE',
+        message: 'DataSource transaccional no disponible.',
+      });
+    }
+
+    return this.dataSource.transaction(async (tx: EntityManager) => {
+      const seedAttempt = await tx.findOne(PaymentAttempt, {
+        where: { paymentIntentToken: input.paymentIntentToken },
+        relations: ['payment'],
+      });
+      if (!seedAttempt || !seedAttempt.payment || !seedAttempt.payment.orderId) {
+        throw new NotFoundException({
+          code: 'CUBO_ATTEMPT_NOT_FOUND',
+          message: 'No se encontró un intento de pago asociado al token.',
+        });
+      }
+
+      const orderId = seedAttempt.payment.orderId;
+      const order = await tx
+        .createQueryBuilder(Order, 'ord')
+        .setLock('pessimistic_write')
+        .where('ord.id = :id', { id: orderId })
+        .getOne();
+
+      const payment = await tx
+        .createQueryBuilder(Payment, 'pay')
+        .setLock('pessimistic_write')
+        .where('pay.id = :id', { id: seedAttempt.paymentId })
+        .getOne();
+
+      const attempt = await tx
+        .createQueryBuilder(PaymentAttempt, 'att')
+        .setLock('pessimistic_write')
+        .where('att.id = :id', { id: seedAttempt.id })
+        .getOne();
+
+      if (!order || !payment || !attempt) {
+        throw new NotFoundException({
+          code: 'CUBO_CONFIRMATION_TARGET_MISSING',
+          message: 'Registro de orden, pago o intento no encontrado.',
+        });
+      }
+
+      // Protección contra REJECTED tardío después de un pago APPROVED
+      if (payment.status === PaymentStatus.APPROVED) {
+        if (input.event) {
+          input.event.status = 'PROCESSED';
+          input.event.processedAt = input.event.processedAt ?? new Date();
+          await tx.save(PaymentEvent, input.event);
+        }
+        return {
+          outcome: 'IGNORED_ALREADY_APPROVED',
+          attemptId: attempt.id,
+          paymentId: payment.id,
+          orderId: order.id,
+        };
+      }
+
+      if (attempt.status === PaymentAttemptStatus.REJECTED) {
+        return {
+          outcome: 'ALREADY_REJECTED',
+          attemptId: attempt.id,
+          paymentId: payment.id,
+          orderId: order.id,
+        };
+      }
+
+      const safeReason = this.sanitizeFailureReason(input.reason);
+      attempt.status = PaymentAttemptStatus.REJECTED;
+      attempt.failedAt = new Date();
+      attempt.failureReason = safeReason;
+      attempt.referenceId = input.referenceId ?? attempt.referenceId ?? null;
+      await tx.save(PaymentAttempt, attempt);
+
+      if (input.event) {
+        input.event.status = 'PROCESSED';
+        input.event.processedAt = new Date();
+        await tx.save(PaymentEvent, input.event);
+      }
+
+      return {
+        outcome: 'REJECTED',
+        attemptId: attempt.id,
+        paymentId: payment.id,
+        orderId: order.id,
+      };
+    });
+  }
+
+  async expireAttemptSafely(input: {
+    orderId: string;
+    correlationId?: string;
+  }): Promise<{
+    outcome:
+      | 'EXPIRED'
+      | 'SKIPPED_ALREADY_APPROVED'
+      | 'BLOCKED_ACTIVE_OR_UNCERTAIN'
+      | 'NOT_EXPIRED_YET';
+    releasedCount: number;
+  }> {
+    if (!this.dataSource) {
+      throw new BadRequestException({
+        code: 'CUBO_DATASOURCE_UNAVAILABLE',
+        message: 'DataSource transaccional no disponible.',
+      });
+    }
+
+    return this.dataSource.transaction(async (tx: EntityManager) => {
+      const order = await tx
+        .createQueryBuilder(Order, 'ord')
+        .setLock('pessimistic_write')
+        .where('ord.id = :id', { id: input.orderId })
+        .getOne();
+
+      const payment = await tx
+        .createQueryBuilder(Payment, 'pay')
+        .setLock('pessimistic_write')
+        .where('pay.orderId = :orderId', { orderId: input.orderId })
+        .getOne();
+
+      if (!order || !payment) {
+        throw new NotFoundException({
+          code: 'CUBO_EXPIRATION_TARGET_MISSING',
+          message: 'Orden o pago no encontrado para expiración.',
+        });
+      }
+
+      if (payment.status === PaymentStatus.APPROVED) {
+        return { outcome: 'SKIPPED_ALREADY_APPROVED', releasedCount: 0 };
+      }
+
+      const attempts = await tx
+        .createQueryBuilder(PaymentAttempt, 'att')
+        .setLock('pessimistic_write')
+        .where('att.paymentId = :paymentId', { paymentId: payment.id })
+        .orderBy('att.createdAt', 'ASC')
+        .getMany();
+
+      const now = new Date();
+      const hasUncertainOrPending = attempts.some(
+        (a) =>
+          a.status === PaymentAttemptStatus.UNCERTAIN ||
+          a.status === PaymentAttemptStatus.PENDING,
+      );
+      const hasUnexpiredActive = attempts.some(
+        (a) =>
+          a.status === PaymentAttemptStatus.ACTIVE &&
+          (!a.expiresAt || a.expiresAt > now),
+      );
+
+      if (hasUncertainOrPending || hasUnexpiredActive) {
+        return { outcome: 'BLOCKED_ACTIVE_OR_UNCERTAIN', releasedCount: 0 };
+      }
+
+      const hasExpiredActiveAttempt = attempts.some(
+        (a) =>
+          a.status === PaymentAttemptStatus.ACTIVE &&
+          a.expiresAt &&
+          a.expiresAt <= now,
+      );
+      const deadlineExpired =
+        Boolean(order.paymentDeadline) && order.paymentDeadline! <= now;
+
+      if (!hasExpiredActiveAttempt && !deadlineExpired) {
+        return { outcome: 'NOT_EXPIRED_YET', releasedCount: 0 };
+      }
+
+      let lastAttemptId = attempts[attempts.length - 1]?.id ?? payment.id;
+      for (const att of attempts) {
+        if (
+          att.status === PaymentAttemptStatus.ACTIVE &&
+          (!att.expiresAt || att.expiresAt <= now)
+        ) {
+          att.status = PaymentAttemptStatus.EXPIRED;
+          await tx.save(PaymentAttempt, att);
+          lastAttemptId = att.id;
+        }
+      }
+
+      if (this.completionPort) {
+        await this.completionPort.onPaymentCompleted({
+          orderId: order.id,
+          paymentId: payment.id,
+          attemptId: lastAttemptId,
+          status: 'REJECTED',
+          reason: 'EXPIRED',
+          manager: tx,
+          correlationId: input.correlationId,
+        });
+      }
+
+      return { outcome: 'EXPIRED', releasedCount: 1 };
+    });
+  }
+
+  private sanitizeFailureReason(raw?: string | null): string {
+    if (!raw || typeof raw !== 'string') return 'GATEWAY_REJECTED';
+    const cleaned = raw
+      .replace(/\b(?:\d[ -]*?){13,19}\b/g, '[REDACTED]')
+      .replace(/x-api-key|api[_-]?key|secret|password/gi, '[REDACTED]')
+      .trim();
+    return (cleaned || 'GATEWAY_REJECTED').slice(0, 120);
+  }
 }

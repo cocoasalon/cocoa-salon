@@ -17,6 +17,7 @@ export enum PaymentAttemptStatus {
   ACTIVE = 'ACTIVE',
   UNCERTAIN = 'UNCERTAIN',
   REJECTED = 'REJECTED',
+  EXPIRED = 'EXPIRED',
   SUCCEEDED = 'SUCCEEDED',
 }
 
@@ -117,6 +118,21 @@ export class PaymentAttempt {
     name: 'expires_at',
   })
   expiresAt?: Date | null;
+
+  @Column({
+    type: 'timestamp with time zone',
+    nullable: true,
+    name: 'failed_at',
+  })
+  failedAt?: Date | null;
+
+  @Column({
+    type: 'varchar',
+    length: 120,
+    nullable: true,
+    name: 'failure_reason',
+  })
+  failureReason?: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;

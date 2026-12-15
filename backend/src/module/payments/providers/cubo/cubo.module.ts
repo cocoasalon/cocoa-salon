@@ -19,6 +19,7 @@ import { CUBO_PAYMENT_PROVIDER } from './cubo-payment-provider.interface';
 import { CuboTransactionNormalizer } from './cubo-transaction-normalizer';
 import { CuboPaymentsController } from './cubo-payments.controller';
 import { CuboPaymentConfirmationService } from './cubo-payment-confirmation.service';
+import { CuboRetryService } from './cubo-retry.service';
 import { CuboStatusService } from './cubo-status.service';
 import { CuboWebhookController } from './cubo-webhook.controller';
 import { CuboWebhookVerificationService } from './cubo-webhook-verification.service';
@@ -42,6 +43,7 @@ import { CuboService } from './cubo.service';
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
     CuboStatusService,
+    CuboRetryService,
     CuboPaymentConfirmationService,
     CuboWebhookVerificationService,
     CuboWebhookService,
@@ -65,6 +67,7 @@ import { CuboService } from './cubo.service';
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
     CuboStatusService,
+    CuboRetryService,
     CuboPaymentConfirmationService,
     CuboWebhookVerificationService,
     CuboWebhookService,

@@ -55,6 +55,7 @@ describe('BE-CUBO-05: Modelo persistente de pagos exclusivos Cubo', () => {
       'ACTIVE',
       'UNCERTAIN',
       'REJECTED',
+      'EXPIRED',
       'SUCCEEDED',
     ]);
 

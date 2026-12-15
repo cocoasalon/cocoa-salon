@@ -2,8 +2,10 @@ import {
   Controller,
   Get,
   Headers,
+  Optional,
   Param,
   ParseUUIDPipe,
+  Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -19,6 +21,10 @@ import {
 } from '@nestjs/swagger';
 import { OptionalCustomerJwtAuthGuard } from '../../../customers/guards/optional-customer-jwt-auth.guard';
 import {
+  CuboRetryPaymentResponse,
+  CuboRetryService,
+} from './cubo-retry.service';
+import {
   CuboPaymentStatusResponse,
   CuboStatusService,
 } from './cubo-status.service';
@@ -26,7 +32,11 @@ import {
 @ApiTags('Pagos Cubo')
 @Controller('payments/cubo')
 export class CuboPaymentsController {
-  constructor(private readonly cuboStatusService: CuboStatusService) {}
+  constructor(
+    private readonly cuboStatusService: CuboStatusService,
+    @Optional()
+    private readonly cuboRetryService?: CuboRetryService,
+  ) {}
 
   @UseGuards(OptionalCustomerJwtAuthGuard)
   @Get('status/:orderId')
@@ -90,6 +100,48 @@ export class CuboPaymentsController {
   ): Promise<CuboPaymentStatusResponse> {
     const userId = req?.user?.id ?? req?.user?.sub ?? null;
     return this.cuboStatusService.getOrderPaymentStatus(orderId, {
+      userId,
+      guestAccessToken,
+    });
+  }
+
+  @UseGuards(OptionalCustomerJwtAuthGuard)
+  @Post('retry/:orderId')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Reintentar pago Cubo generando un nuevo enlace único',
+    description:
+      'Crea un nuevo PaymentAttempt sobre el mismo Payment si el intento previo fue rechazado/expirado y la reserva sigue vigente. Bloquea (409) si existe un intento ACTIVE o UNCERTAIN.',
+  })
+  @ApiParam({
+    name: 'orderId',
+    description: 'UUID v4 de la orden E-commerce',
+  })
+  @ApiHeader({
+    name: 'X-Guest-Access-Token',
+    required: false,
+    description:
+      'Token de acceso de invitado emitido al crear la orden (obligatorio si la orden es de invitado).',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Nuevo intento creado y enlace único emitido',
+  })
+  @ApiForbiddenResponse({
+    description: 'Acceso denegado por anti-IDOR (PAYMENT_STATUS_FORBIDDEN)',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Reintento bloqueado por intento ACTIVE/UNCERTAIN o reserva/plazo expirado (CUBO_RETRY_BLOCKED_ACTIVE_OR_UNCERTAIN)',
+  })
+  async retryPayment(
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Req() req: any,
+    @Headers('x-guest-access-token') guestAccessToken?: string,
+  ): Promise<CuboRetryPaymentResponse> {
+    const userId = req?.user?.id ?? req?.user?.sub ?? null;
+    return this.cuboRetryService!.retryOrderPayment(orderId, {
       userId,
       guestAccessToken,
     });

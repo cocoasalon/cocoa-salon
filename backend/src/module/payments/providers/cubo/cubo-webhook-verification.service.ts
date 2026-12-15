@@ -257,8 +257,18 @@ export class CuboWebhookVerificationService {
       return this.markDiscrepancy(event, attempt, 'WEBHOOK_STATUS_CONFLICT');
     }
 
-    event.status = 'VERIFIED_REJECTED';
-    await this.eventRepository.save(event);
+    if (this.confirmationService) {
+      await this.confirmationService.handleRejectedPayment({
+        paymentIntentToken: attempt.paymentIntentToken!,
+        referenceId: normalized.referenceId,
+        reason: 'GATEWAY_REJECTED',
+        event,
+        correlationId: event.eventKey,
+      });
+    } else {
+      event.status = 'VERIFIED_REJECTED';
+      await this.eventRepository.save(event);
+    }
 
     return {
       outcome: 'VERIFIED_REJECTED',

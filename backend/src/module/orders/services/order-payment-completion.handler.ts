@@ -41,6 +41,19 @@ export class OrderPaymentCompletionHandler
       `order_payment_completion_received orderId=${event.orderId} attemptId=${event.attemptId} status=${event.status}`,
     );
 
+    if (
+      event.status === 'REJECTED' &&
+      event.reason === 'EXPIRED' &&
+      event.manager
+    ) {
+      await this.inventoryCoordinator?.releaseOrderReservations(
+        event.orderId,
+        event.manager,
+        event.correlationId,
+      );
+      return;
+    }
+
     if (event.status !== 'APPROVED' || !event.manager) {
       return;
     }
