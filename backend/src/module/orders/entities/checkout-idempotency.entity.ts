@@ -37,8 +37,16 @@ export class CheckoutIdempotency {
   customerId!: string | null;
 
   @Index()
+  @Column({ type: 'varchar', length: 128, name: 'actor_scope', nullable: true })
+  actorScope?: string | null;
+
+  @Index()
   @Column({ type: 'uuid', name: 'order_id', nullable: true })
   orderId!: string | null;
+
+  @Index()
+  @Column({ type: 'uuid', name: 'attempt_id', nullable: true })
+  attemptId?: string | null;
 
   @Column({
     type: 'decimal',

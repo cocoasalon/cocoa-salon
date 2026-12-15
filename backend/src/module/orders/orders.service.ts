@@ -856,7 +856,14 @@ export class OrdersService {
       }
     }
 
-    // 5. Validación e inicio de adquisición de Idempotencia
+    // 5. Validación e inicio de adquisición de Idempotencia vinculada al actor
+    const actorScope =
+      customerId || userId
+        ? `user:${customerId || userId}`
+        : xCartToken?.trim()
+          ? `guest_token:${hashGuestToken(xCartToken.trim())}`
+          : `guest_email:${checkoutDto.contact?.email?.trim().toLowerCase() || 'anonymous'}`;
+
     const requestHash = this.generateRequestHash(
       checkoutDto,
       customerId || userId,
@@ -877,35 +884,11 @@ export class OrdersService {
     });
 
     if (existing) {
-      if (existing.requestHash !== requestHash) {
-        throw new BadRequestException({
-          success: false,
-          code: 'IDEMPOTENCY_KEY_REUSED',
-          message:
-            'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
-          error: {
-            code: 'IDEMPOTENCY_KEY_REUSED',
-            message:
-              'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
-          },
-        });
-      }
-      if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
-        throw new ConflictException({
-          success: false,
-          code: 'CHECKOUT_ALREADY_PROCESSING',
-          message:
-            'El checkout asociado a esta solicitud todavía está siendo procesado',
-          error: {
-            code: 'CHECKOUT_ALREADY_PROCESSING',
-            message:
-              'El checkout asociado a esta solicitud todavía está siendo procesado',
-          },
-        });
-      }
-      if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
-        return existing.response;
-      }
+      return await this.resolveExistingIdempotency(
+        existing,
+        requestHash,
+        actorScope,
+      );
     }
 
     let createdOrder: Order | undefined;
@@ -954,6 +937,7 @@ export class OrdersService {
               source,
               cartId,
               customerId,
+              actorScope,
               cartSnapshot: (checkoutDto.items || []) as any,
               status: CheckoutIdempotencyStatus.PROCESSING,
               expiresAt,
@@ -1833,7 +1817,7 @@ export class OrdersService {
           existingAttemptId: savedAttempt.id,
         };
 
-        // M. Construir y guardar responseBody inmutable en la Idempotencia (Requerimientos 15, 16 y 17)
+        // M. Construir y guardar responseBody sanitizado en la Idempotencia (excluye guestOrderAccessToken)
         const responseBody = {
           success: true,
           data: {
@@ -1854,16 +1838,27 @@ export class OrdersService {
           },
         };
 
+        const sanitizedCachedData = { ...responseBody.data };
+        delete (sanitizedCachedData as any).guestOrderAccessToken;
+        const sanitizedCachedResponse = {
+          success: true,
+          data: sanitizedCachedData,
+        };
+        const txIdempotencyStatus = this.cuboService
+          ? CheckoutIdempotencyStatus.LINK_PENDING
+          : CheckoutIdempotencyStatus.COMPLETED;
+
         if (normalizedIdempotencyKey) {
           if (typeof tx.update === 'function') {
             await tx.update(
               CheckoutIdempotency,
               { key: normalizedIdempotencyKey },
               {
-                status: CheckoutIdempotencyStatus.COMPLETED,
+                status: txIdempotencyStatus,
                 orderId: savedOrder.id,
+                attemptId: savedAttempt.id,
                 calculatedTotal: savedOrder.totalAmount,
-                response: responseBody as any,
+                response: sanitizedCachedResponse as any,
               },
             );
           } else if (typeof tx.findOne === 'function') {
@@ -1871,10 +1866,11 @@ export class OrdersService {
               where: { key: normalizedIdempotencyKey },
             });
             if (idemp) {
-              idemp.status = CheckoutIdempotencyStatus.COMPLETED;
+              idemp.status = txIdempotencyStatus;
               idemp.orderId = savedOrder.id;
+              idemp.attemptId = savedAttempt.id;
               idemp.calculatedTotal = savedOrder.totalAmount;
-              idemp.response = responseBody as any;
+              idemp.response = sanitizedCachedResponse as any;
               await tx.save(CheckoutIdempotency, idemp);
             }
           }
@@ -1911,6 +1907,24 @@ export class OrdersService {
           (result.data as Record<string, any>).redirectUrl =
             cuboLink.redirectUrl;
         }
+        if (
+          normalizedIdempotencyKey &&
+          typeof this.idempotencyRepository?.update === 'function'
+        ) {
+          const completedData = { ...(result?.data || {}) };
+          delete (completedData as any).guestOrderAccessToken;
+          await this.idempotencyRepository.update(
+            { key: normalizedIdempotencyKey },
+            {
+              status: CheckoutIdempotencyStatus.COMPLETED,
+              attemptId: cuboLink.attemptId,
+              response: {
+                success: true,
+                data: completedData,
+              } as any,
+            },
+          );
+        }
       }
 
       if (this.outboxService) {
@@ -1946,39 +1960,200 @@ export class OrdersService {
           where: { key: normalizedIdempotencyKey },
         });
         if (existing) {
-          if (existing.requestHash !== requestHash) {
-            throw new BadRequestException({
-              success: false,
-              code: 'IDEMPOTENCY_KEY_REUSED',
-              message:
-                'La Idempotency-Key ya ha sido utilizada con un payload diferente.',
-              error: {
-                code: 'IDEMPOTENCY_KEY_REUSED',
-                message:
-                  'La Idempotency-Key ya ha sido utilizada con un payload diferente.',
-              },
-            });
-          }
-          if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
-            throw new ConflictException({
-              success: false,
-              code: 'CHECKOUT_ALREADY_PROCESSING',
-              message:
-                'El checkout asociado a esta solicitud todavía está siendo procesado.',
-              error: {
-                code: 'CHECKOUT_ALREADY_PROCESSING',
-                message:
-                  'El checkout asociado a esta solicitud todavía está siendo procesado.',
-              },
-            });
-          }
-          if (existing.status === CheckoutIdempotencyStatus.COMPLETED) {
-            return existing.response;
-          }
+          return await this.resolveExistingIdempotency(
+            existing,
+            requestHash,
+            actorScope,
+          );
         }
       }
       throw err;
     }
+  }
+
+  private sanitizeCachedResponse(response: any): any {
+    if (!response || typeof response !== 'object') return response;
+    if (!response.data || typeof response.data !== 'object') return response;
+    const sanitizedData = { ...response.data };
+    delete sanitizedData.guestOrderAccessToken;
+    return {
+      ...response,
+      data: sanitizedData,
+    };
+  }
+
+  private async resolveExistingIdempotency(
+    existing: CheckoutIdempotency,
+    requestHash: string,
+    actorScope: string,
+  ): Promise<any> {
+    if (existing.actorScope && existing.actorScope !== actorScope) {
+      throw new ConflictException({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_ACTOR_MISMATCH',
+        message:
+          'La Idempotency-Key pertenece a otro usuario o sesión.',
+        error: {
+          code: 'IDEMPOTENCY_KEY_ACTOR_MISMATCH',
+          message:
+            'La Idempotency-Key pertenece a otro usuario o sesión.',
+        },
+      });
+    }
+
+    if (existing.requestHash !== requestHash) {
+      throw new BadRequestException({
+        success: false,
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message:
+          'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+        error: {
+          code: 'IDEMPOTENCY_KEY_REUSED',
+          message:
+            'La Idempotency-Key especificada ya fue utilizada con un payload diferente',
+        },
+      });
+    }
+
+    if (existing.status === CheckoutIdempotencyStatus.PROCESSING) {
+      throw new ConflictException({
+        success: false,
+        code: 'CHECKOUT_ALREADY_PROCESSING',
+        message:
+          'El checkout asociado a esta solicitud todavía está siendo procesado',
+        error: {
+          code: 'CHECKOUT_ALREADY_PROCESSING',
+          message:
+            'El checkout asociado a esta solicitud todavía está siendo procesado',
+        },
+      });
+    }
+
+    if (existing.status === CheckoutIdempotencyStatus.LINK_PENDING) {
+      const attempt =
+        existing.attemptId &&
+        typeof this.orderRepository.manager?.findOne === 'function'
+          ? await this.orderRepository.manager.findOne(PaymentAttempt, {
+              where: { id: existing.attemptId },
+            })
+          : null;
+
+      if (
+        attempt?.status === PaymentAttemptStatus.ACTIVE &&
+        attempt.redirectUrl &&
+        (!attempt.expiresAt || attempt.expiresAt > new Date())
+      ) {
+        const base = this.sanitizeCachedResponse(existing.response || { success: true, data: {} });
+        const healedResponse = {
+          ...base,
+          data: {
+            ...(base?.data || {}),
+            attemptId: attempt.id,
+            redirectUrl: attempt.redirectUrl,
+          },
+        };
+        if (typeof this.idempotencyRepository?.update === 'function') {
+          await this.idempotencyRepository.update(
+            { key: existing.key },
+            {
+              status: CheckoutIdempotencyStatus.COMPLETED,
+              attemptId: attempt.id,
+              response: healedResponse,
+            },
+          );
+        }
+        return healedResponse;
+      }
+
+      if (attempt?.status === PaymentAttemptStatus.UNCERTAIN) {
+        throw new ConflictException({
+          success: false,
+          code: 'PAYMENT_ATTEMPT_UNCERTAIN',
+          message:
+            'El intento de pago previo quedó en estado incierto y requiere verificación antes de reemitir.',
+          error: {
+            code: 'PAYMENT_ATTEMPT_UNCERTAIN',
+            message:
+              'El intento de pago previo quedó en estado incierto y requiere verificación antes de reemitir.',
+          },
+        });
+      }
+
+      const isStale = existing.updatedAt
+        ? Date.now() - new Date(existing.updatedAt).getTime() >= 15000
+        : false;
+
+      if (
+        isStale &&
+        attempt?.status === PaymentAttemptStatus.PENDING &&
+        this.cuboService &&
+        existing.orderId
+      ) {
+        const order = await this.orderRepository.findOne({
+          where: { id: existing.orderId },
+          relations: ['items', 'items.product', 'payment'],
+        });
+        if (order && order.payment) {
+          const cuboLink = await this.cuboService.generateOneUseLink({
+            order: {
+              id: order.id,
+              orderNumber: order.orderNumber,
+              totalAmount: order.totalAmount,
+            },
+            payment: {
+              id: order.payment.id,
+              amount: order.payment.amount,
+              currency: order.payment.currency || 'USD',
+            },
+            contact: {
+              fullName: order.customerName,
+              email: order.customerEmail,
+              phone: order.customerPhone || '+50370000000',
+            },
+            items: (order.items || []).map((it) => ({
+              name: it.product?.commercialName || 'Producto COCOA',
+              quantity: it.quantity,
+              unitPrice: Number(it.unitPrice).toFixed(2),
+            })),
+            shippingTotal: order.deliveryCost,
+            globalDiscountTotal: '0.00',
+            existingAttemptId: attempt.id,
+          });
+          const base = this.sanitizeCachedResponse(existing.response || { success: true, data: {} });
+          const completedResponse = {
+            ...base,
+            data: {
+              ...(base?.data || {}),
+              attemptId: cuboLink.attemptId,
+              redirectUrl: cuboLink.redirectUrl,
+            },
+          };
+          if (typeof this.idempotencyRepository?.update === 'function') {
+            await this.idempotencyRepository.update(
+              { key: existing.key },
+              {
+                status: CheckoutIdempotencyStatus.COMPLETED,
+                attemptId: cuboLink.attemptId,
+                response: completedResponse,
+              },
+            );
+          }
+          return completedResponse;
+        }
+      }
+
+      throw new ConflictException({
+        success: false,
+        code: 'CHECKOUT_IN_PROGRESS',
+        message: 'La emisión del enlace de pago está en progreso.',
+        error: {
+          code: 'CHECKOUT_IN_PROGRESS',
+          message: 'La emisión del enlace de pago está en progreso.',
+        },
+      });
+    }
+
+    return this.sanitizeCachedResponse(existing.response);
   }
 
   private generateRequestHash(
