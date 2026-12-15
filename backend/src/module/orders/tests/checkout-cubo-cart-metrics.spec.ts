@@ -257,7 +257,7 @@ describe('BE-CUBO-22: Carrito, métricas de cliente y recuperación de compra', 
     expect(customer.totalSpent).toBe('75.50');
     expect(customer.lastOrderAt).toBeInstanceOf(Date);
     expect(order.customerMetricsCountedAt).toBeInstanceOf(Date);
-    expect(outboxService.enqueue).toHaveBeenCalledTimes(1);
+    expect(outboxService.enqueue).toHaveBeenCalledTimes(2);
     expect(tx.save).toHaveBeenCalledWith(
       OrderStatusHistory,
       expect.objectContaining({

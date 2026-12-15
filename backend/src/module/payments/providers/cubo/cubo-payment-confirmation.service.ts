@@ -12,6 +12,7 @@ import { InventoryReservation } from '../../../inventory/entities/inventory-rese
 import { ReservationStatus } from '../../../inventory/enums/reservation-status.enum';
 import { OrderItem } from '../../../orders/entities/order-item.entity';
 import { Order } from '../../../orders/entities/order.entity';
+import { OrderStatus } from '../../../orders/enums/order-status.enum';
 import {
   PaymentAttempt,
   PaymentAttemptStatus,
@@ -25,6 +26,7 @@ import {
 } from '../../interfaces/payment-completion.interface';
 import type { PaymentCompletionPort } from '../../interfaces/payment-completion.interface';
 import type { PaymentReceiptService } from '../../payment-receipt.service';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import { NormalizedCuboTransaction } from './cubo-transaction-normalizer';
 
 export interface ConfirmAuthorizedPaymentInput {
@@ -54,6 +56,8 @@ export class CuboPaymentConfirmationService {
     @Optional()
     @Inject(PAYMENT_COMPLETION_PORT)
     completionPort?: PaymentCompletionPort,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {
     this.completionPort = completionPort;
   }
@@ -166,9 +170,42 @@ export class CuboPaymentConfirmationService {
           event.processedAt = event.processedAt ?? new Date();
           await tx.save(PaymentEvent, event);
         }
+        this.telemetry?.recordAlreadyApplied(correlationId || order.id);
         return {
           outcome: 'ALREADY_APPROVED',
           idempotent: true,
+          paymentId: payment.id,
+          attemptId: attempt.id,
+          orderId: order.id,
+        };
+      }
+
+      // Cobro posterior a cancelación: no reaprobar ni descontar inventario; registrar excepción
+      if (order.status === OrderStatus.CANCELLED) {
+        attempt.status = PaymentAttemptStatus.UNCERTAIN;
+        attempt.failureReason = 'POST_CANCELLATION_CHARGE_DETECTED';
+        attempt.referenceId =
+          normalized.referenceId ?? attempt.referenceId ?? null;
+        await tx.save(PaymentAttempt, attempt);
+
+        if (event) {
+          event.status = 'REVIEW_REQUIRED';
+          event.rawPayload = {
+            ...(event.rawPayload || {}),
+            reviewReason: 'POST_CANCELLATION_CHARGE_DETECTED',
+            referenceId: normalized.referenceId ?? null,
+          };
+          await tx.save(PaymentEvent, event);
+        }
+
+        this.logger.warn(
+          `cubo_post_cancellation_charge_detected orderId=${order.id} paymentId=${payment.id} attemptId=${attempt.id}`,
+        );
+
+        return {
+          outcome: 'REVIEW_REQUIRED',
+          idempotent: false,
+          reason: 'POST_CANCELLATION_CHARGE_DETECTED',
           paymentId: payment.id,
           attemptId: attempt.id,
           orderId: order.id,

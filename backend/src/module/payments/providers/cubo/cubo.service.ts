@@ -21,6 +21,7 @@ import {
 } from '../../entities/payment-attempt.entity';
 import { Payment } from '../../entities/payment.entity';
 import { CuboPaymentPayloadBuilder } from './cubo-payment-payload.builder';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import {
   CUBO_PAYMENT_PROVIDER,
   CuboProviderError,
@@ -74,6 +75,8 @@ export class CuboService {
     private readonly payloadBuilder: CuboPaymentPayloadBuilder,
     @Inject(CUBO_PAYMENT_PROVIDER)
     private readonly cuboProvider: CuboPaymentProvider,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {}
 
   async generateOneUseLink(
@@ -87,6 +90,19 @@ export class CuboService {
       throw new BadRequestException({
         code: 'UNSUPPORTED_CUBO_CURRENCY',
         message: 'Cubo Pago solo admite pagos en USD.',
+      });
+    }
+
+    const rawPaymentDecimal = new Decimal(input.payment.amount);
+    if (
+      !rawPaymentDecimal.isFinite() ||
+      rawPaymentDecimal.lte(0) ||
+      rawPaymentDecimal.decimalPlaces() > 2
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_CUBO_AMOUNT',
+        message:
+          'El monto del pago debe ser positivo y tener como máximo 2 decimales.',
       });
     }
 
@@ -180,16 +196,31 @@ export class CuboService {
 
     // 3. Llamada HTTP externa FUERA de cualquier transacción de inventario o BD
     let rawResponse: unknown;
+    const linkStart = Date.now();
     try {
       rawResponse = await this.cuboProvider.createOneUseLink(
         requestPayload,
         attemptId,
         correlationId,
       );
+      this.telemetry?.recordLinkGeneration(
+        Date.now() - linkStart,
+        correlationId,
+        'AVAILABLE',
+      );
     } catch (error: any) {
       const isCertainFailure =
         error instanceof CuboProviderError &&
         error.category === 'certainFailure';
+
+      this.telemetry?.recordLinkGeneration(
+        Date.now() - linkStart,
+        correlationId,
+        isCertainFailure ? 'REJECTED' : 'UNCERTAIN',
+      );
+      if (!isCertainFailure) {
+        this.telemetry?.recordUncertainAttempt(correlationId);
+      }
 
       await this.persistAttemptTransition(attemptId, {
         status: isCertainFailure

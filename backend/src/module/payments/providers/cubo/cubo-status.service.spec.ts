@@ -100,6 +100,9 @@ describe('BE-CUBO-15: CuboStatusService y CuboPaymentsController', () => {
       expiresAt: null,
       pollIntervalMs: 3000,
       maxPollAttempts: 40,
+      receiptStatus: null,
+      receiptType: null,
+      receiptAvailable: false,
     });
     expect((result as any).referenceId).toBeUndefined();
     expect((result as any).authorizationCode).toBeUndefined();

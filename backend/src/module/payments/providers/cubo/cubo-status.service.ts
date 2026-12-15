@@ -4,6 +4,7 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as crypto from 'node:crypto';
@@ -14,6 +15,11 @@ import {
   PaymentAttempt,
   PaymentAttemptStatus,
 } from '../../entities/payment-attempt.entity';
+import {
+  PaymentReceipt,
+  PaymentReceiptStatus,
+  PaymentReceiptType,
+} from '../../entities/payment-receipt.entity';
 import { Payment } from '../../entities/payment.entity';
 import { PaymentMethod } from '../../enums/payment-method.enum';
 import { PaymentStatus } from '../../enums/payment-status.enum';
@@ -38,6 +44,9 @@ export interface CuboPaymentStatusResponse {
   expiresAt: string | null;
   pollIntervalMs: number;
   maxPollAttempts: number;
+  receiptStatus?: PaymentReceiptStatus | null;
+  receiptType?: PaymentReceiptType | null;
+  receiptAvailable?: boolean;
 }
 
 @Injectable()
@@ -52,6 +61,9 @@ export class CuboStatusService {
     private readonly paymentRepository: Repository<Payment>,
     @InjectRepository(PaymentAttempt)
     private readonly attemptRepository: Repository<PaymentAttempt>,
+    @Optional()
+    @InjectRepository(PaymentReceipt)
+    private readonly receiptRepository?: Repository<PaymentReceipt>,
   ) {}
 
   async getOrderPaymentStatus(
@@ -160,6 +172,35 @@ export class CuboStatusService {
         ? 'GENERATING'
         : 'UNAVAILABLE';
 
+    let receiptStatus: PaymentReceiptStatus | null = null;
+    let receiptType: PaymentReceiptType | null = null;
+    let receiptAvailable = false;
+
+    if (
+      payment.status === PaymentStatus.APPROVED &&
+      this.receiptRepository &&
+      typeof this.receiptRepository.find === 'function'
+    ) {
+      const receipts = await this.receiptRepository.find({
+        where: { paymentId: payment.id },
+        order: { createdAt: 'DESC' },
+      });
+      const selected =
+        receipts.find(
+          (r) =>
+            r.receiptType === PaymentReceiptType.OFFICIAL &&
+            r.receiptStatus === PaymentReceiptStatus.AVAILABLE,
+        ) ??
+        receipts.find((r) => r.receiptStatus === PaymentReceiptStatus.AVAILABLE) ??
+        receipts[0];
+      if (selected) {
+        receiptStatus = selected.receiptStatus;
+        receiptType = selected.receiptType;
+        receiptAvailable =
+          selected.receiptStatus === PaymentReceiptStatus.AVAILABLE;
+      }
+    }
+
     return {
       orderId: order.id,
       orderNumber: order.orderNumber,
@@ -176,6 +217,9 @@ export class CuboStatusService {
         : null,
       pollIntervalMs: CuboStatusService.DEFAULT_POLL_INTERVAL_MS,
       maxPollAttempts: CuboStatusService.DEFAULT_MAX_POLL_ATTEMPTS,
+      receiptStatus,
+      receiptType,
+      receiptAvailable,
     };
   }
 }

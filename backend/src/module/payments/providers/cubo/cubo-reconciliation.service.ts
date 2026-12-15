@@ -12,6 +12,7 @@ import { PaymentMethod } from '../../enums/payment-method.enum';
 import { CLOCK_PORT } from './__testing__/mock-clock';
 import type { ClockPort } from './__testing__/mock-clock';
 import { CuboPaymentConfirmationService } from './cubo-payment-confirmation.service';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import { CuboService } from './cubo.service';
 
 export const CUBO_RECONCILIATION_SLEEP = Symbol('CUBO_RECONCILIATION_SLEEP');
@@ -54,6 +55,8 @@ export class CuboReconciliationService {
     @Optional()
     @Inject(CUBO_RECONCILIATION_SLEEP)
     private readonly sleepFn?: (ms: number) => Promise<void>,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {}
 
   isEnabled(): boolean {
@@ -134,6 +137,31 @@ export class CuboReconciliationService {
       .orderBy('att.createdAt', 'ASC')
       .take(batchSize)
       .getMany();
+
+    const staleThresholdMinutes =
+      this.telemetry?.getStaleThresholdMinutes() ?? 30;
+    let uncertainCount = 0;
+    for (const candidate of candidates) {
+      if (candidate.status === PaymentAttemptStatus.UNCERTAIN) {
+        uncertainCount++;
+      }
+      if (candidate.createdAt) {
+        const ageMinutes =
+          (now.getTime() - candidate.createdAt.getTime()) / 60_000;
+        if (ageMinutes >= staleThresholdMinutes) {
+          this.telemetry?.recordStalePaymentDetected(
+            candidate.id,
+            candidate.payment?.orderId || candidate.paymentId,
+            ageMinutes,
+          );
+        }
+      }
+    }
+    this.telemetry?.setPendingReconciliationCounts(
+      uncertainCount,
+      reprocessedEvents,
+      'reconciliation-batch',
+    );
 
     const summary: CuboReconciliationBatchSummary = {
       skipped: false,

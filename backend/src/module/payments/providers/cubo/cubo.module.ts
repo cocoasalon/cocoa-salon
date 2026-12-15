@@ -22,6 +22,7 @@ import { CuboPaymentConfirmationService } from './cubo-payment-confirmation.serv
 import { CuboReconciliationService } from './cubo-reconciliation.service';
 import { CuboRetryService } from './cubo-retry.service';
 import { CuboStatusService } from './cubo-status.service';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import { CuboWebhookController } from './cubo-webhook.controller';
 import { CuboWebhookVerificationService } from './cubo-webhook-verification.service';
 import { CuboWebhookService } from './cubo-webhook.service';
@@ -50,6 +51,7 @@ import { CuboService } from './cubo.service';
     CuboWebhookVerificationService,
     CuboWebhookService,
     CuboService,
+    CuboTelemetryService,
     {
       provide: CLOCK_PORT,
       useClass: SystemClock,
@@ -75,6 +77,7 @@ import { CuboService } from './cubo.service';
     CuboWebhookVerificationService,
     CuboWebhookService,
     CuboService,
+    CuboTelemetryService,
     CUBO_PAYMENT_PROVIDER,
     CLOCK_PORT,
   ],

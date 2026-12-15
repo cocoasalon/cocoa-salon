@@ -75,6 +75,9 @@ export class CuboPaymentsController {
         expiresAt: null,
         pollIntervalMs: 3000,
         maxPollAttempts: 40,
+        receiptStatus: 'AVAILABLE',
+        receiptType: 'INTERNAL',
+        receiptAvailable: true,
       },
     },
   })

@@ -11,6 +11,7 @@ import {
   PaymentCompletionEvent,
   PaymentCompletionPort,
 } from './interfaces/payment-completion.interface';
+import { PaymentReceiptController } from './payment-receipt.controller';
 import { PaymentReceiptService } from './payment-receipt.service';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
@@ -44,7 +45,7 @@ export class PaymentCompletionDispatcher implements PaymentCompletionPort {
     AuthModule,
     CuboModule,
   ],
-  controllers: [PaymentsController],
+  controllers: [PaymentsController, PaymentReceiptController],
   providers: [
     PaymentsService,
     PaymentReceiptService,

@@ -15,6 +15,7 @@ import { PaymentEvent } from '../../entities/payment-event.entity';
 import { Payment } from '../../entities/payment.entity';
 import { PaymentMethod } from '../../enums/payment-method.enum';
 import { CuboPaymentConfirmationService } from './cubo-payment-confirmation.service';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import { CuboService } from './cubo.service';
 
 export const CUBO_BACKOFF_SLEEP = Symbol('CUBO_BACKOFF_SLEEP');
@@ -59,6 +60,8 @@ export class CuboWebhookVerificationService {
     @Optional()
     @Inject(CUBO_BACKOFF_SLEEP)
     private readonly sleepFn?: (ms: number) => Promise<void>,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {}
 
   async verifyPersistedEvent(
@@ -126,16 +129,25 @@ export class CuboWebhookVerificationService {
 
     // 4. Validar monto del webhook contra expectedAmountCents
     if (webhookAmount !== attempt.expectedAmountCents) {
+      this.telemetry?.recordAmountMismatch(event.eventKey);
+      this.telemetry?.recordUncertainAttempt(event.eventKey);
       return this.markDiscrepancy(event, attempt, 'WEBHOOK_AMOUNT_MISMATCH');
     }
 
     // 5. Consulta autoritativa contra Cubo con reintentos y backoff acotado
+    const queryStart = Date.now();
     const queryResult = await this.queryWithBoundedBackoff(
       attempt.paymentIntentToken!,
       event.eventKey,
     );
+    const queryDurationMs = Date.now() - queryStart;
 
     if (!queryResult.ok) {
+      this.telemetry?.recordAuthoritativeVerification(
+        queryDurationMs,
+        'ERROR',
+        event.eventKey,
+      );
       event.status = 'PENDING_RECONCILIATION';
       await this.eventRepository.save(event);
       return {
@@ -151,6 +163,11 @@ export class CuboWebhookVerificationService {
     const normalized = queryResult.data;
 
     if (normalized.inconclusive || normalized.normalizedStatus === 'PENDING') {
+      this.telemetry?.recordAuthoritativeVerification(
+        queryDurationMs,
+        'PENDING',
+        event.eventKey,
+      );
       event.status = 'PENDING_RECONCILIATION';
       await this.eventRepository.save(event);
       return {
@@ -163,11 +180,26 @@ export class CuboWebhookVerificationService {
       };
     }
 
+    this.telemetry?.recordAuthoritativeVerification(
+      queryDurationMs,
+      normalized.normalizedStatus === 'APPROVED' ? 'SUCCEEDED' : 'REJECTED',
+      event.eventKey,
+    );
+
     // 6. Validaciones financieras y de coherencia entre webhook y consulta autoritativa
-    if (
-      normalized.amountCents !== attempt.expectedAmountCents ||
-      (normalized.currency && normalized.currency !== 'USD')
-    ) {
+    if (normalized.currency && normalized.currency !== 'USD') {
+      this.telemetry?.recordCurrencyMismatch(event.eventKey);
+      this.telemetry?.recordUncertainAttempt(event.eventKey);
+      return this.markDiscrepancy(
+        event,
+        attempt,
+        normalized.mismatchReason || 'AUTHORITATIVE_CURRENCY_MISMATCH',
+      );
+    }
+
+    if (normalized.amountCents !== attempt.expectedAmountCents) {
+      this.telemetry?.recordAmountMismatch(event.eventKey);
+      this.telemetry?.recordUncertainAttempt(event.eventKey);
       return this.markDiscrepancy(
         event,
         attempt,

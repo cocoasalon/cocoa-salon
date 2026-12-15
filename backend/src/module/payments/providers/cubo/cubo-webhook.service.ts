@@ -11,6 +11,7 @@ import * as crypto from 'node:crypto';
 import { Repository } from 'typeorm';
 import { PaymentAttempt } from '../../entities/payment-attempt.entity';
 import { PaymentEvent } from '../../entities/payment-event.entity';
+import { CuboTelemetryService } from './cubo-telemetry.service';
 import {
   CuboWebhookVerificationResult,
   CuboWebhookVerificationService,
@@ -66,6 +67,8 @@ export class CuboWebhookService {
     @Optional()
     @Inject(CUBO_WEBHOOK_VERIFIER)
     private readonly verifier?: CuboWebhookVerifier,
+    @Optional()
+    private readonly telemetry?: CuboTelemetryService,
   ) {}
 
   async handleWebhook(
@@ -132,6 +135,7 @@ export class CuboWebhookService {
         err?.message?.includes('unique constraint') ||
         err?.message?.includes('duplicate key')
       ) {
+        this.telemetry?.recordWebhookDeduplicated(eventKey);
         return {
           received: true,
           duplicate: true,

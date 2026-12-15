@@ -1,7 +1,28 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Subject, Observable } from 'rxjs';
 import { OrderStatusChangedEvent } from '../events/order-status-changed.event';
-import { ORDER_STATUS_CHANGED } from '../constants/order-events.constants';
+import {
+  ORDER_PAYMENT_APPROVED,
+  ORDER_PAYMENT_REJECTED,
+  ORDER_RECEIVED_PENDING_PAYMENT,
+  ORDER_STATUS_CHANGED,
+  sanitizeOrderEventPayload,
+} from '../constants/order-events.constants';
+
+export interface CuboOrderDomainEventPayload {
+  eventId: string;
+  deduplicationKey?: string;
+  correlationId?: string | null;
+  orderId: string;
+  orderNumber: string;
+  customerId?: string | null;
+  status: string;
+  totalAmount?: string;
+  currency?: string;
+  attemptId?: string;
+  reason?: string;
+  occurredAt?: Date | string;
+}
 
 /**
  * Publisher de eventos de dominio para el módulo de órdenes.
@@ -14,8 +35,14 @@ export class OrderEventsPublisherService {
   // Stream RxJS para transmisión en memoria desacoplada del evento
   private readonly statusChangedSubject =
     new Subject<OrderStatusChangedEvent>();
+  private readonly receivedPendingPaymentSubject =
+    new Subject<CuboOrderDomainEventPayload>();
+  private readonly paymentApprovedSubject =
+    new Subject<CuboOrderDomainEventPayload>();
+  private readonly paymentRejectedSubject =
+    new Subject<CuboOrderDomainEventPayload>();
 
-  // Caché de eventId para evitar doble emisión en reintentos internos
+  // Caché de eventId / deduplicationKey para evitar doble emisión en reintentos internos
   private readonly processedEventIds = new Set<string>();
 
   /**
@@ -23,6 +50,18 @@ export class OrderEventsPublisherService {
    */
   get onOrderStatusChanged$(): Observable<OrderStatusChangedEvent> {
     return this.statusChangedSubject.asObservable();
+  }
+
+  get onOrderReceivedPendingPayment$(): Observable<CuboOrderDomainEventPayload> {
+    return this.receivedPendingPaymentSubject.asObservable();
+  }
+
+  get onOrderPaymentApproved$(): Observable<CuboOrderDomainEventPayload> {
+    return this.paymentApprovedSubject.asObservable();
+  }
+
+  get onOrderPaymentRejected$(): Observable<CuboOrderDomainEventPayload> {
+    return this.paymentRejectedSubject.asObservable();
   }
 
   /**
@@ -62,6 +101,69 @@ export class OrderEventsPublisherService {
 
     // Emitir el evento a los observadores
     this.statusChangedSubject.next(event);
+    return true;
+  }
+
+  publishOrderReceivedPendingPayment(
+    payload: CuboOrderDomainEventPayload,
+  ): boolean {
+    return this.publishSanitizedDomainEvent(
+      ORDER_RECEIVED_PENDING_PAYMENT,
+      payload,
+      this.receivedPendingPaymentSubject,
+    );
+  }
+
+  publishOrderPaymentApproved(payload: CuboOrderDomainEventPayload): boolean {
+    return this.publishSanitizedDomainEvent(
+      ORDER_PAYMENT_APPROVED,
+      payload,
+      this.paymentApprovedSubject,
+    );
+  }
+
+  publishOrderPaymentRejected(payload: CuboOrderDomainEventPayload): boolean {
+    return this.publishSanitizedDomainEvent(
+      ORDER_PAYMENT_REJECTED,
+      payload,
+      this.paymentRejectedSubject,
+    );
+  }
+
+  private publishSanitizedDomainEvent(
+    eventType: string,
+    payload: CuboOrderDomainEventPayload,
+    subject: Subject<CuboOrderDomainEventPayload>,
+  ): boolean {
+    if (!payload || !payload.orderId) {
+      this.logger.warn(`Intento de publicar ${eventType} inválido o sin orderId`);
+      return false;
+    }
+
+    const dedupKey =
+      payload.deduplicationKey || `${eventType}:${payload.eventId || payload.orderId}`;
+
+    if (this.processedEventIds.has(dedupKey)) {
+      this.logger.debug(
+        `[${eventType}] Evento omitido por duplicidad en publisher. key=${dedupKey}`,
+      );
+      return false;
+    }
+
+    this.processedEventIds.add(dedupKey);
+    if (this.processedEventIds.size > 5000) {
+      const firstItem = this.processedEventIds.values().next().value;
+      if (firstItem) {
+        this.processedEventIds.delete(firstItem);
+      }
+    }
+
+    const sanitized = sanitizeOrderEventPayload(payload) as CuboOrderDomainEventPayload;
+    this.logger.log(
+      `[${eventType}] Evento publicado. key=${dedupKey} orderNumber=${sanitized.orderNumber} status=${sanitized.status} customerId=${sanitized.customerId ?? 'GUEST'}`,
+    );
+
+    subject.next(sanitized);
     return true;
   }
 }
