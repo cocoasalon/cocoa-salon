@@ -5,6 +5,7 @@ export type CuboErrorCategory = 'certainFailure' | 'uncertain';
 export type CuboProviderErrorCode =
   | 'CUBO_BAD_REQUEST'
   | 'CUBO_AUTH_ERROR'
+  | 'CUBO_NOT_FOUND'
   | 'CUBO_RATE_LIMITED'
   | 'CUBO_UPSTREAM_ERROR'
   | 'CUBO_TIMEOUT'
@@ -75,4 +76,9 @@ export interface CuboPaymentProvider {
     transactionId: string,
     correlationId?: string,
   ): Promise<CuboTransactionResponse>;
+
+  getTransactionByToken?(
+    paymentIntentToken: string,
+    correlationId?: string,
+  ): Promise<unknown>;
 }

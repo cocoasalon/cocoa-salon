@@ -127,6 +127,32 @@ export class CuboHttpAdapter implements CuboPaymentProvider {
     );
   }
 
+  async getTransactionByToken(
+    paymentIntentToken: string,
+    correlationId: string = randomUUID(),
+  ): Promise<unknown> {
+    const cleanToken = (paymentIntentToken || '').trim();
+    if (
+      !cleanToken ||
+      cleanToken.includes('..') ||
+      /[/\\?#\r\n\s]/.test(cleanToken)
+    ) {
+      throw new CuboProviderError({
+        code: 'CUBO_BAD_REQUEST',
+        httpStatus: 400,
+        category: 'certainFailure',
+        correlationId,
+        message: 'paymentIntentToken inválido.',
+      });
+    }
+
+    return this.execute(
+      'GET',
+      `/api/v2/transactions/${encodeURIComponent(cleanToken)}`,
+      correlationId,
+    );
+  }
+
   private async execute(
     method: 'GET' | 'POST',
     relativePath: string,
@@ -298,6 +324,10 @@ export class CuboHttpAdapter implements CuboPaymentProvider {
       code = 'CUBO_AUTH_ERROR';
       category = 'certainFailure';
       message = 'Error de autenticación o autorización con Cubo Pago.';
+    } else if (status === 404) {
+      code = 'CUBO_NOT_FOUND';
+      category = 'uncertain';
+      message = 'Transacción aún no localizada en Cubo Pago.';
     } else if (status === 429) {
       code = 'CUBO_RATE_LIMITED';
       category = 'uncertain';
