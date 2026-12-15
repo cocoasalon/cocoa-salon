@@ -26,9 +26,7 @@ const CONTENT_LABELS: Record<string, string> = {
 
 function getContentBreadcrumbs(pathname: string): BreadcrumbItem[] {
   const segments = pathname.split("/").filter(Boolean);
-  const items: BreadcrumbItem[] = [
-    { href: "/dashboard", label: "Admin" },
-  ];
+  const items: BreadcrumbItem[] = [];
 
   let currentPath = "";
 
@@ -56,12 +54,9 @@ function getDefaultBreadcrumbs(pathname: string): BreadcrumbItem[] {
   const currentLabel =
     activeItem?.label ?? getLabelFromPathname(pathname);
 
-  return [
-    { href: "/dashboard", label: "Admin" },
-    ...(currentLabel && pathname !== "/dashboard"
-      ? [{ label: currentLabel }]
-      : []),
-  ];
+  return currentLabel && pathname !== "/dashboard"
+    ? [{ label: currentLabel }]
+    : [];
 }
 
 export default function Breadcrumb() {
@@ -69,6 +64,10 @@ export default function Breadcrumb() {
   const items = pathname.startsWith("/contenido")
     ? getContentBreadcrumbs(pathname)
     : getDefaultBreadcrumbs(pathname);
+
+  if (items.length === 0) {
+    return null;
+  }
 
   return (
     <nav aria-label="Migas de pan" className="min-w-0">
