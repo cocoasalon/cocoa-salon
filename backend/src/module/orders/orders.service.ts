@@ -1142,6 +1142,7 @@ export class OrdersService {
             phone: phoneClean,
             dui: contact.dui || null,
             legalAcceptances: checkoutDto.legalAcceptances || [],
+            checkoutSource: source,
             ...(pickupSnapshot ? { pickupSnapshot } : {}),
           },
         });
@@ -1521,9 +1522,18 @@ export class OrdersService {
           order.items.push(orderItem);
         }
 
-        // E. Si viene de CART, vaciar el carrito
-        if (source === CheckoutSource.CART && userCart) {
-          await tx.delete(CartItem, { cart: { id: userCart.id } });
+        // E. Conservar CartItem intactos en creación pendiente CUBO y guardar snapshot de origen para limpieza quirúrgica al confirmar
+        if (source === CheckoutSource.CART) {
+          order.contactSnapshot = {
+            ...(order.contactSnapshot || {}),
+            checkoutSource: CheckoutSource.CART,
+            cartId: userCart?.id ?? null,
+            purchasedCartItems: loadedItemsData.map((loaded) => ({
+              variantId: loaded.itemDto.variantId,
+              productId: loaded.product.id,
+              quantity: loaded.itemDto.quantity,
+            })),
+          };
         }
 
         // F. Cálculo de totales
@@ -1779,10 +1789,7 @@ export class OrdersService {
           await tx.save(CustomerAddress, address);
         }
 
-        // K. Si source = CART, vaciar/marcar el carrito como CHECKED_OUT (Requerimiento 11 y 12)
-        if (source === CheckoutSource.CART && userCart) {
-          await tx.delete(CartItem, { cart: { id: userCart.id } });
-        }
+        // K. En creación pendiente CUBO se conservan los CartItem intactos hasta confirmación autoritativa
 
         // L. En creación pendiente CUBO NO se incrementan métricas de gasto/órdenes pagadas del Customer ni se aprueba pago
 
