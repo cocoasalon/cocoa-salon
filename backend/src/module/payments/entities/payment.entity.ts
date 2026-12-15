@@ -13,6 +13,7 @@ import {
 import { Order } from '../../orders/entities/order.entity';
 import { PaymentMethod } from '../enums/payment-method.enum';
 import { PaymentStatus } from '../enums/payment-status.enum';
+import { PaymentProvider } from '../enums/payment-provider.enum';
 
 @Entity({ name: 'payments' })
 @Unique(['orderId'])
@@ -38,6 +39,14 @@ export class Payment {
     name: 'payment_method',
   })
   paymentMethod!: PaymentMethod;
+
+  @Column({
+    type: 'enum',
+    enum: PaymentProvider,
+    default: PaymentProvider.INTERNAL,
+    name: 'provider',
+  })
+  provider!: PaymentProvider;
 
   @Column({
     type: 'enum',

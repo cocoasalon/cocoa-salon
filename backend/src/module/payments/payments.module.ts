@@ -4,11 +4,17 @@ import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { CuboModule } from './providers/cubo/cubo.module';
 import { Payment } from './entities/payment.entity';
+import { PaymentAttempt } from './entities/payment-attempt.entity';
+import { PaymentEvent } from './entities/payment-event.entity';
 import { Order } from '../orders/entities/order.entity';
 import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Payment, Order]), AuthModule, CuboModule],
+  imports: [
+    TypeOrmModule.forFeature([Payment, PaymentAttempt, PaymentEvent, Order]),
+    AuthModule,
+    CuboModule,
+  ],
   controllers: [PaymentsController],
   providers: [PaymentsService],
   exports: [PaymentsService, CuboModule],
