@@ -118,16 +118,20 @@ export class OrderPricingService {
     xCartToken?: string,
     manager?: EntityManager,
   ): Promise<any> {
-    const { source, items, contact, delivery, paymentMethod } = checkoutDto;
+    const { source, items, contact, delivery } = checkoutDto;
+    const rawDto = checkoutDto as Record<string, any>;
+    const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
 
-    // 1. Validar combinación prohibida de método de pago y tipo de entrega
     if (
-      paymentMethod === PaymentMethod.PAY_AT_STORE &&
-      delivery.deliveryType === DeliveryType.HOME_DELIVERY
+      paymentMethod !== PaymentMethod.CUBO ||
+      rawDto.card !== undefined ||
+      rawDto.simulateSuccess !== undefined ||
+      rawDto.cardNumber !== undefined ||
+      rawDto.cvv !== undefined
     ) {
       throw new BadRequestException({
-        message: 'Combinación de método de pago y tipo de entrega no permitida',
-        code: 'INVALID_PAYMENT_COMBINATION',
+        code: 'PAYMENT_METHOD_NOT_ALLOWED',
+        message: 'El único método de pago permitido en e-commerce es CUBO',
       });
     }
 

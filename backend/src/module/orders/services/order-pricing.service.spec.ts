@@ -182,7 +182,7 @@ describe('OrderPricingService', () => {
   describe('checkoutPreview', () => {
     const validCheckoutDto: any = {
       source: CheckoutSource.BUY_NOW,
-      paymentMethod: PaymentMethod.CARD,
+      paymentMethod: PaymentMethod.CUBO,
       delivery: {
         deliveryType: DeliveryType.HOME_DELIVERY,
         departmentId: '06',

@@ -67,7 +67,7 @@ describe('OrdersService', () => {
       deliveryType: DeliveryType.STORE_PICKUP,
       branchId: 'branch-uuid-1',
     },
-    paymentMethod: PaymentMethod.PAY_AT_STORE,
+    paymentMethod: PaymentMethod.CUBO,
   };
 
   const createFakeTx = (overrides: Record<string, any> = {}) => {

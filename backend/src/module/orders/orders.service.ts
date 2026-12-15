@@ -39,6 +39,8 @@ import { CheckoutSource } from './enums/checkout-source.enum';
 import { CheckoutDto } from './dto/checkout.dto';
 import { DeliveryType } from './enums/delivery-type.enum';
 import { PaymentMethod } from '../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../payments/enums/payment-provider.enum';
+import { OrderErrorCode } from './enums/order-error-code.enum';
 import { Inventory } from '../inventory/entities/inventory.entity';
 import { InventoryStatus } from '../inventory/enums/inventory-status.enum';
 import { InventoryReservation } from '../inventory/entities/inventory-reservation.entity';
@@ -318,6 +320,19 @@ export class OrdersService {
       branchId,
       delivery,
     } = createOrderDto;
+
+    const rawCreate = createOrderDto as Record<string, any>;
+    if (
+      (rawCreate.paymentMethod !== undefined &&
+        rawCreate.paymentMethod !== PaymentMethod.CUBO) ||
+      rawCreate.card !== undefined ||
+      rawCreate.simulateSuccess !== undefined
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
+      });
+    }
 
     // Validación de identidad: prevenir suplantación de customerId (IDOR)
     if (authenticatedUserId) {
@@ -694,19 +709,22 @@ export class OrdersService {
       items,
       contact,
       delivery,
-      paymentMethod,
-      card,
       saveAddress,
     } = checkoutDto;
+    const rawDto = checkoutDto as Record<string, any>;
+    const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
 
-    // 1. Validar combinación prohibida de método de pago y tipo de entrega
     if (
-      paymentMethod === PaymentMethod.PAY_AT_STORE &&
-      delivery.deliveryType === DeliveryType.HOME_DELIVERY
+      paymentMethod !== PaymentMethod.CUBO ||
+      rawDto.card !== undefined ||
+      rawDto.simulateSuccess !== undefined ||
+      rawDto.cardNumber !== undefined ||
+      rawDto.cvv !== undefined ||
+      rawDto.cardHolder !== undefined
     ) {
       throw new BadRequestException({
-        message: 'Combinación de método de pago y tipo de entrega no permitida',
-        code: 'INVALID_PAYMENT_COMBINATION',
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
       });
     }
 
@@ -1052,11 +1070,8 @@ export class OrdersService {
           });
         }
 
-        // Calcular plazo de pago a 3 días (72 horas) para PAY_AT_STORE
-        const paymentDeadline =
-          paymentMethod === PaymentMethod.PAY_AT_STORE
-            ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
-            : null;
+        // Calcular plazo de pago a 3 días (72 horas) para pagos pendientes CUBO
+        const paymentDeadline = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
 
         // Validación y resolución estricta de la sucursal dentro de la transacción final
         let pickupBranch: Branch | null = null;
@@ -1537,8 +1552,8 @@ export class OrdersService {
         for (const loaded of loadedItemsData) {
           const { product, inventory, inventoryDetail, itemDto } = loaded;
 
-          if (paymentMethod === PaymentMethod.PAY_AT_STORE) {
-            // PAY_AT_STORE -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante
+          if (paymentMethod === PaymentMethod.CUBO) {
+            // Pago pendiente CUBO -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante
             const matchingOrderItem = savedOrder.items?.find(
               (oi) =>
                 oi.sku === inventoryDetail.sku ||
@@ -1683,39 +1698,20 @@ export class OrdersService {
         }
         await tx.save(OrderDelivery, orderDelivery);
 
-        // Evaluar resultado de pago simulado para CARD (Requerimiento 1, 3, 4)
-        if (
-          paymentMethod === PaymentMethod.CARD &&
-          card?.simulateSuccess === false
-        ) {
-          throw new BadRequestException({
-            success: false,
-            error: {
-              code: 'PAYMENT_FAILED',
-              message:
-                'El pago con tarjeta fue rechazado por la entidad emisora',
-            },
-          });
-        }
+        const initialPaymentStatus = PaymentStatus.PENDING;
 
-        const initialPaymentStatus =
-          paymentMethod === PaymentMethod.CARD
-            ? PaymentStatus.APPROVED
-            : PaymentStatus.PENDING;
-
-        // K. Crear pago asociado con metadatos permitidos (sin PAN ni CVV)
+        // K. Crear pago asociado exclusivo CUBO (sin PAN, CVV ni simulación)
         const payment = tx.create(Payment, {
           orderId: savedOrder.id,
-          paymentMethod,
+          paymentMethod: PaymentMethod.CUBO,
+          provider: PaymentProvider.CUBO,
           amount: savedOrder.totalAmount,
           status: initialPaymentStatus,
-          cardLastFour: card?.cardLastFour || null,
-          cardBrand: card?.cardBrand || null,
+          cardLastFour: null,
+          cardBrand: null,
           externalReference: checkoutCorrelationId,
-          approvedAt:
-            initialPaymentStatus === PaymentStatus.APPROVED ? new Date() : null,
-          responseCode:
-            initialPaymentStatus === PaymentStatus.APPROVED ? '200' : 'PENDING',
+          approvedAt: null,
+          responseCode: 'PENDING',
         });
         await tx.save(Payment, payment);
 
@@ -2703,6 +2699,21 @@ export class OrdersService {
     userId?: string,
     xCartToken?: string,
   ): Promise<any> {
+    const rawDto = checkoutDto as Record<string, any>;
+    const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
+    if (
+      paymentMethod !== PaymentMethod.CUBO ||
+      rawDto.card !== undefined ||
+      rawDto.simulateSuccess !== undefined ||
+      rawDto.cardNumber !== undefined ||
+      rawDto.cvv !== undefined
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+        message: 'El único método de pago permitido en e-commerce es CUBO',
+      });
+    }
+
     if (this.pricingService) {
       return this.pricingService.checkoutPreview(
         checkoutDto,
@@ -2712,18 +2723,7 @@ export class OrdersService {
       );
     }
 
-    const { source, items, contact, delivery, paymentMethod } = checkoutDto;
-
-    // 1. Validar combinación prohibida de método de pago y tipo de entrega
-    if (
-      paymentMethod === PaymentMethod.PAY_AT_STORE &&
-      delivery.deliveryType === DeliveryType.HOME_DELIVERY
-    ) {
-      throw new BadRequestException({
-        message: 'Combinación de método de pago y tipo de entrega no permitida',
-        code: 'INVALID_PAYMENT_COMBINATION',
-      });
-    }
+    const { source, items, contact, delivery } = checkoutDto;
 
     // 2. Normalizar y validar datos de contacto
     const emailNormal = contact.email.trim().toLowerCase();

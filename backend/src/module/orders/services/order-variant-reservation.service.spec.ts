@@ -234,7 +234,7 @@ describe('OrdersService - Reserva por variante en PAY_AT_STORE', () => {
           deliveryType: DeliveryType.STORE_PICKUP,
           branchId: mockBranchId,
         },
-        paymentMethod: PaymentMethod.PAY_AT_STORE,
+        paymentMethod: PaymentMethod.CUBO,
       };
 
       const savedReservations: InventoryReservation[] = [];
@@ -297,7 +297,7 @@ describe('OrdersService - Reserva por variante en PAY_AT_STORE', () => {
           deliveryType: DeliveryType.STORE_PICKUP,
           branchId: mockBranchId,
         },
-        paymentMethod: PaymentMethod.PAY_AT_STORE,
+        paymentMethod: PaymentMethod.CUBO,
       };
 
       // Simular que ya existe una reserva activa no expirada para esta variante
@@ -375,7 +375,7 @@ describe('OrdersService - Reserva por variante en PAY_AT_STORE', () => {
           deliveryType: DeliveryType.STORE_PICKUP,
           branchId: mockBranchId,
         },
-        paymentMethod: PaymentMethod.PAY_AT_STORE,
+        paymentMethod: PaymentMethod.CUBO,
       };
 
       const variantRed = {
@@ -482,7 +482,7 @@ describe('OrdersService - Reserva por variante en PAY_AT_STORE', () => {
           deliveryType: DeliveryType.STORE_PICKUP,
           branchId: mockBranchId,
         },
-        paymentMethod: PaymentMethod.PAY_AT_STORE,
+        paymentMethod: PaymentMethod.CUBO,
       };
 
       const fakeTx = createFakeTx({

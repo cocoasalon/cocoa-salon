@@ -102,7 +102,7 @@ describe('Checkout Contact Phone Integration', () => {
 
   const baseCheckoutDto: any = {
     source: CheckoutSource.BUY_NOW,
-    paymentMethod: PaymentMethod.CARD,
+    paymentMethod: PaymentMethod.CUBO,
     delivery: {
       deliveryType: DeliveryType.STORE_PICKUP,
       branchId: 'branch-1',
