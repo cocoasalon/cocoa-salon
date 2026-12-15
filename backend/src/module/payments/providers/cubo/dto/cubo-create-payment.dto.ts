@@ -128,11 +128,12 @@ export class CuboCreatePaymentDto {
   })
   clientPhone?: string;
 
+  @IsOptional()
   @IsArray()
   @ArrayMinSize(1, { message: 'items debe contener al menos un artículo.' })
   @ValidateNested({ each: true })
   @Type(() => CuboPaymentItemDto)
-  items!: CuboPaymentItemDto[];
+  items?: CuboPaymentItemDto[];
 
   @IsOptional()
   @Validate(CuboInstallmentIdConstraint)

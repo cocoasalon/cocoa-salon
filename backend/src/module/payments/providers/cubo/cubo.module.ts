@@ -6,10 +6,12 @@ import {
 } from './cubo-http-client.interface';
 import { CuboHttpAdapter } from './cubo-http.adapter';
 import { CUBO_PAYMENT_PROVIDER } from './cubo-payment-provider.interface';
+import { CuboPaymentPayloadBuilder } from './cubo-payment-payload.builder';
 
 @Module({
   providers: [
     CuboProviderService,
+    CuboPaymentPayloadBuilder,
     {
       provide: CUBO_HTTP_CLIENT,
       useClass: FetchCuboHttpClient,
@@ -20,6 +22,11 @@ import { CUBO_PAYMENT_PROVIDER } from './cubo-payment-provider.interface';
       useExisting: CuboHttpAdapter,
     },
   ],
-  exports: [CuboProviderService, CuboHttpAdapter, CUBO_PAYMENT_PROVIDER],
+  exports: [
+    CuboProviderService,
+    CuboPaymentPayloadBuilder,
+    CuboHttpAdapter,
+    CUBO_PAYMENT_PROVIDER,
+  ],
 })
 export class CuboModule {}
