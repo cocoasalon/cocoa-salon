@@ -66,6 +66,45 @@ export class CuboHttpAdapter implements CuboPaymentProvider {
     );
   }
 
+  async createOneUseLink(
+    payload: Record<string, unknown>,
+    idempotencyKey: string,
+    correlationId: string = randomUUID(),
+  ): Promise<unknown> {
+    if (!idempotencyKey || !UUID_V4_REGEX.test(idempotencyKey.trim())) {
+      throw new CuboProviderError({
+        code: 'CUBO_BAD_REQUEST',
+        httpStatus: 400,
+        category: 'certainFailure',
+        correlationId,
+        message: 'x-idempotency-key debe ser un UUID v4 válido.',
+      });
+    }
+
+    if (
+      !payload ||
+      typeof payload.amount !== 'number' ||
+      !Number.isInteger(payload.amount) ||
+      payload.amount <= 0
+    ) {
+      throw new CuboProviderError({
+        code: 'CUBO_BAD_REQUEST',
+        httpStatus: 400,
+        category: 'certainFailure',
+        correlationId,
+        message: 'El monto debe ser un entero positivo en centavos.',
+      });
+    }
+
+    return this.execute(
+      'POST',
+      '/api/v1/links/one-use',
+      correlationId,
+      payload,
+      idempotencyKey.trim(),
+    );
+  }
+
   async getTransaction(
     transactionId: string,
     correlationId: string = randomUUID(),

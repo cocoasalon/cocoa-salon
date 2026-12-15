@@ -65,6 +65,12 @@ export interface CuboPaymentProvider {
     correlationId?: string,
   ): Promise<CuboTransactionResponse>;
 
+  createOneUseLink(
+    payload: Record<string, unknown>,
+    idempotencyKey: string,
+    correlationId?: string,
+  ): Promise<unknown>;
+
   getTransaction(
     transactionId: string,
     correlationId?: string,
