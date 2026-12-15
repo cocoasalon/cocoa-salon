@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import { IsNotEmpty, IsNumber, IsString, validateSync } from 'class-validator';
+import { validateCuboEnvConfig } from './config/cubo.config';
 
 class EnvironmentVariables {
   @IsNumber()
@@ -57,6 +58,8 @@ export function validate(config: Record<string, unknown>) {
       `Error de validación de configuración: \n${errors.map((err) => Object.values(err.constraints || {}).join('\n')).join('\n')}`,
     );
   }
+
+  validateCuboEnvConfig(config);
 
   return validatedConfig;
 }
