@@ -134,6 +134,27 @@ export class PaymentAttempt {
   })
   failureReason?: string | null;
 
+  @Column({
+    type: 'int',
+    default: 0,
+    name: 'reconciliation_attempts',
+  })
+  reconciliationAttempts!: number;
+
+  @Column({
+    type: 'timestamp with time zone',
+    nullable: true,
+    name: 'next_reconciliation_at',
+  })
+  nextReconciliationAt?: Date | null;
+
+  @Column({
+    type: 'timestamp with time zone',
+    nullable: true,
+    name: 'reconciliation_lease_until',
+  })
+  reconciliationLeaseUntil?: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
