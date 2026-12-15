@@ -24,6 +24,7 @@ import {
   PAYMENT_COMPLETION_PORT,
 } from '../../interfaces/payment-completion.interface';
 import type { PaymentCompletionPort } from '../../interfaces/payment-completion.interface';
+import type { PaymentReceiptService } from '../../payment-receipt.service';
 import { NormalizedCuboTransaction } from './cubo-transaction-normalizer';
 
 export interface ConfirmAuthorizedPaymentInput {
@@ -45,6 +46,7 @@ export interface ConfirmAuthorizedPaymentResult {
 export class CuboPaymentConfirmationService {
   private readonly logger = new Logger(CuboPaymentConfirmationService.name);
   private completionPort?: PaymentCompletionPort;
+  private receiptService?: PaymentReceiptService;
 
   constructor(
     @Optional()
@@ -58,6 +60,10 @@ export class CuboPaymentConfirmationService {
 
   setCompletionPort(port: PaymentCompletionPort): void {
     this.completionPort = port;
+  }
+
+  setReceiptService(service: PaymentReceiptService): void {
+    this.receiptService = service;
   }
 
   async confirmAuthorizedPayment(
@@ -82,7 +88,22 @@ export class CuboPaymentConfirmationService {
       });
     }
 
-    return this.dataSource.transaction(async (tx: EntityManager) => {
+    let postCommitReceiptInput: {
+      paymentId: string;
+      paymentAttemptId: string;
+      orderId: string;
+      orderNumber?: string;
+      referenceId?: string | null;
+      authorizationCode?: string | null;
+      paymentIntentToken?: string | null;
+      amountCents: number;
+      currency: string;
+      processedAt?: Date | null;
+    } | null = null;
+
+    const result: ConfirmAuthorizedPaymentResult =
+      await this.dataSource.transaction(
+        async (tx: EntityManager): Promise<ConfirmAuthorizedPaymentResult> => {
       // Localizar intento por token para obtener IDs y luego bloquear en orden determinista:
       // Order -> Payment -> PaymentAttempt -> InventoryReservation (ASC por id)
       const seedAttempt = await tx.findOne(PaymentAttempt, {
@@ -241,6 +262,33 @@ export class CuboPaymentConfirmationService {
         await tx.save(PaymentEvent, event);
       }
 
+      if (this.receiptService) {
+        await this.receiptService.registerPendingReceiptInTx(tx, {
+          paymentId: payment.id,
+          paymentAttemptId: attempt.id,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          referenceId: normalized.referenceId,
+          authorizationCode: normalized.authorizationCode,
+          paymentIntentToken: attempt.paymentIntentToken,
+          amountCents: attempt.expectedAmountCents,
+          currency: attempt.currency || 'USD',
+          processedAt: confirmedAt,
+        });
+        postCommitReceiptInput = {
+          paymentId: payment.id,
+          paymentAttemptId: attempt.id,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          referenceId: normalized.referenceId,
+          authorizationCode: normalized.authorizationCode,
+          paymentIntentToken: attempt.paymentIntentToken,
+          amountCents: attempt.expectedAmountCents,
+          currency: attempt.currency || 'USD',
+          processedAt: confirmedAt,
+        };
+      }
+
       if (this.completionPort) {
         await this.completionPort.onPaymentCompleted({
           orderId: order.id,
@@ -263,5 +311,23 @@ export class CuboPaymentConfirmationService {
         orderId: order.id,
       };
     });
+
+    // Emisión/almacenamiento del comprobante FUERA de la transacción de pago:
+    // un fallo en el recibo jamás revierte el pago APPROVED ni repite cobros.
+    if (
+      result.outcome === 'CONFIRMED' &&
+      this.receiptService &&
+      postCommitReceiptInput
+    ) {
+      try {
+        await this.receiptService.issueAndStoreReceipt(postCommitReceiptInput);
+      } catch {
+        this.logger.warn(
+          `cubo_receipt_post_commit_failed orderId=${result.orderId} attemptId=${result.attemptId}`,
+        );
+      }
+    }
+
+    return result;
   }
 }

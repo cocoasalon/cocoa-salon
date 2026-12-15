@@ -11,6 +11,7 @@ import {
   PaymentCompletionEvent,
   PaymentCompletionPort,
 } from './interfaces/payment-completion.interface';
+import { PaymentReceiptService } from './payment-receipt.service';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { CuboModule } from './providers/cubo/cubo.module';
@@ -46,6 +47,7 @@ export class PaymentCompletionDispatcher implements PaymentCompletionPort {
   controllers: [PaymentsController],
   providers: [
     PaymentsService,
+    PaymentReceiptService,
     PaymentCompletionDispatcher,
     {
       provide: PAYMENT_COMPLETION_PORT,
@@ -54,6 +56,7 @@ export class PaymentCompletionDispatcher implements PaymentCompletionPort {
   ],
   exports: [
     PaymentsService,
+    PaymentReceiptService,
     CuboModule,
     TypeOrmModule,
     PaymentCompletionDispatcher,
@@ -65,9 +68,16 @@ export class PaymentsModule implements OnModuleInit {
     private readonly dispatcher: PaymentCompletionDispatcher,
     @Optional()
     private readonly cuboConfirmationService?: CuboPaymentConfirmationService,
+    @Optional()
+    private readonly paymentReceiptService?: PaymentReceiptService,
   ) {}
 
   onModuleInit(): void {
     this.cuboConfirmationService?.setCompletionPort(this.dispatcher);
+    if (this.paymentReceiptService) {
+      this.cuboConfirmationService?.setReceiptService(
+        this.paymentReceiptService,
+      );
+    }
   }
 }
