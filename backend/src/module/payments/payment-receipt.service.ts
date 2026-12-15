@@ -1,14 +1,20 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as crypto from 'node:crypto';
 import { EntityManager, Repository } from 'typeorm';
+import { hashGuestToken } from '../../common/utils/security.util';
+import { Order } from '../orders/entities/order.entity';
 import { NeonStorageService } from '../storage/neon-storage.service';
+import { OrderReceiptDto } from './dto/order-receipt.dto';
 import {
   PaymentAttempt,
   PaymentAttemptStatus,
@@ -34,6 +40,28 @@ export interface PrivateStoragePort {
     buffer: Buffer;
     contentType: string;
   }): Promise<void>;
+  getObject?(key: string): Promise<{
+    buffer: Buffer;
+    contentType?: string;
+  } | null>;
+  getSignedDownloadUrl?(
+    key: string,
+    expiresInSeconds: number,
+  ): Promise<string>;
+}
+
+export interface ReceiptAccessActor {
+  userId?: string | null;
+  guestAccessToken?: string | null;
+  isAdminOrSupport?: boolean;
+  merchantScope?: string | null;
+}
+
+export interface ReceiptDownloadResult {
+  buffer: Buffer;
+  contentType: string;
+  fileName: string;
+  signedUrl?: string;
 }
 
 export interface DownloadedReceiptBinary {
@@ -103,6 +131,9 @@ export class PaymentReceiptService {
     @Optional()
     @Inject(RECEIPT_BACKOFF_SLEEP)
     private readonly sleepFn?: (ms: number) => Promise<void>,
+    @Optional()
+    @InjectRepository(Order)
+    private readonly orderRepository?: Repository<Order>,
   ) {}
 
   async registerPendingReceiptInTx(
@@ -569,5 +600,298 @@ export class PaymentReceiptService {
   ): string {
     const prefix = type === PaymentReceiptType.OFFICIAL ? 'OF' : 'IN';
     return `REC-${orderRef}-${prefix}-${attemptId.slice(0, 8)}`.slice(0, 100);
+  }
+
+  async getOrderReceipt(
+    orderId: string,
+    actor: ReceiptAccessActor,
+  ): Promise<OrderReceiptDto> {
+    const { order, receipt } = await this.resolveAuthorizedReceipt(
+      orderId,
+      actor,
+      'QUERY',
+    );
+
+    const isAvailable =
+      receipt.receiptStatus === PaymentReceiptStatus.AVAILABLE &&
+      Boolean(receipt.storageKey || receipt.receiptData);
+
+    this.logger.log(
+      `receipt_query_audit orderId=${order.id} actorType=${this.describeActorType(actor)} status=${receipt.receiptStatus} outcome=SUCCESS`,
+    );
+
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      receiptStatus: receipt.receiptStatus,
+      receiptType: receipt.receiptType,
+      receiptNumber: receipt.receiptNumber,
+      referenceId: receipt.referenceId ?? null,
+      amount: (Number(receipt.amountCents || 0) / 100).toFixed(2),
+      currency: receipt.currency || 'USD',
+      issuedAt: receipt.createdAt
+        ? new Date(receipt.createdAt).toISOString()
+        : receipt.processedAt
+          ? new Date(receipt.processedAt).toISOString()
+          : null,
+      processedAt: receipt.processedAt
+        ? new Date(receipt.processedAt).toISOString()
+        : receipt.receiptData?.processedAt
+          ? String(receipt.receiptData.processedAt)
+          : null,
+      downloadAvailable: isAvailable,
+    };
+  }
+
+  async downloadOrderReceipt(
+    orderId: string,
+    actor: ReceiptAccessActor,
+  ): Promise<ReceiptDownloadResult> {
+    const { order, receipt } = await this.resolveAuthorizedReceipt(
+      orderId,
+      actor,
+      'DOWNLOAD',
+    );
+
+    if (receipt.receiptStatus !== PaymentReceiptStatus.AVAILABLE) {
+      this.logger.warn(
+        `receipt_download_audit orderId=${order.id} actorType=${this.describeActorType(actor)} status=${receipt.receiptStatus} outcome=NOT_AVAILABLE`,
+      );
+      throw new ConflictException({
+        code: 'RECEIPT_NOT_DOWNLOADABLE',
+        message: 'El comprobante aún no está disponible para descarga.',
+        receiptStatus: receipt.receiptStatus,
+      });
+    }
+
+    const safeOrderRef = (order.orderNumber || order.id).replace(
+      /[^a-zA-Z0-9_-]/g,
+      '',
+    );
+
+    let buffer: Buffer | null = null;
+    let contentType = receipt.contentType || 'application/pdf';
+
+    if (receipt.storageKey) {
+      this.assertSafeStorageKey(receipt.storageKey);
+      if (this.privateStorage?.getObject) {
+        const stored = await this.privateStorage.getObject(receipt.storageKey);
+        if (stored?.buffer) {
+          buffer = stored.buffer;
+          contentType = stored.contentType || contentType;
+        }
+      } else if (this.neonStorage) {
+        try {
+          const obj: any = await this.neonStorage.getObject(receipt.storageKey);
+          if (obj?.Body) {
+            if (Buffer.isBuffer(obj.Body)) {
+              buffer = obj.Body;
+            } else if (typeof obj.Body.transformToByteArray === 'function') {
+              buffer = Buffer.from(await obj.Body.transformToByteArray());
+            }
+            contentType = obj.ContentType || contentType;
+          }
+        } catch {
+          buffer = null;
+        }
+      }
+    }
+
+    if (!buffer && receipt.receiptType === PaymentReceiptType.INTERNAL && receipt.receiptData && !receipt.storageKey) {
+      buffer = Buffer.from(JSON.stringify(receipt.receiptData, null, 2), 'utf8');
+      contentType = 'application/json';
+    }
+
+    if (!buffer) {
+      this.logger.warn(
+        `receipt_download_audit orderId=${order.id} actorType=${this.describeActorType(actor)} outcome=FILE_NOT_FOUND`,
+      );
+      throw new NotFoundException({
+        code: 'RECEIPT_FILE_NOT_FOUND',
+        message: 'El archivo del comprobante no se encuentra disponible en almacenamiento.',
+      });
+    }
+
+    const ext = this.resolveExtensionFromMime(contentType);
+    this.logger.log(
+      `receipt_download_audit orderId=${order.id} actorType=${this.describeActorType(actor)} type=${receipt.receiptType} outcome=SUCCESS`,
+    );
+
+    return {
+      buffer,
+      contentType,
+      fileName: `comprobante-${safeOrderRef}.${ext}`,
+    };
+  }
+
+  private async resolveAuthorizedReceipt(
+    orderId: string,
+    actor: ReceiptAccessActor,
+    action: 'QUERY' | 'DOWNLOAD',
+  ): Promise<{ order: Order; payment: Payment; receipt: PaymentReceipt }> {
+    if (!this.orderRepository || !this.paymentRepository) {
+      throw new BadRequestException({
+        code: 'RECEIPT_QUERY_UNAVAILABLE',
+        message: 'Repositorios de consulta de comprobantes no disponibles.',
+      });
+    }
+
+    const order = await this.orderRepository.findOne({
+      where: { id: orderId },
+      select: [
+        'id',
+        'orderNumber',
+        'customerId',
+        'guestOrderAccessTokenHash',
+        'channel',
+        'status',
+      ],
+    });
+
+    if (!order) {
+      this.logger.warn(
+        `receipt_${action.toLowerCase()}_audit orderId=${orderId} actorType=${this.describeActorType(actor)} outcome=DENIED_NOT_FOUND`,
+      );
+      throw new NotFoundException({
+        code: 'RECEIPT_ACCESS_FORBIDDEN',
+        message: 'Orden no encontrada o acceso no autorizado.',
+      });
+    }
+
+    this.authorizeOrderAccess(order, actor, action);
+
+    const payment = await this.paymentRepository.findOne({
+      where: { orderId: order.id },
+    });
+
+    if (!payment || payment.status !== PaymentStatus.APPROVED) {
+      this.logger.warn(
+        `receipt_${action.toLowerCase()}_audit orderId=${order.id} actorType=${this.describeActorType(actor)} outcome=PAYMENT_UNAPPROVED`,
+      );
+      throw new ConflictException({
+        code: 'RECEIPT_NOT_AVAILABLE_PAYMENT_UNAPPROVED',
+        message:
+          'No existe comprobante emitido porque el pago de la orden no está aprobado.',
+      });
+    }
+
+    const receipts = await this.receiptRepository.find({
+      where: { paymentId: payment.id },
+      order: { createdAt: 'DESC' },
+    });
+
+    const receipt =
+      receipts.find(
+        (r) =>
+          r.receiptType === PaymentReceiptType.OFFICIAL &&
+          r.receiptStatus === PaymentReceiptStatus.AVAILABLE,
+      ) ??
+      receipts.find((r) => r.receiptStatus === PaymentReceiptStatus.AVAILABLE) ??
+      receipts[0];
+
+    if (!receipt) {
+      throw new ConflictException({
+        code: 'RECEIPT_NOT_ISSUED_YET',
+        message: 'El comprobante del pago aún está pendiente de emisión.',
+      });
+    }
+
+    return { order, payment, receipt };
+  }
+
+  private authorizeOrderAccess(
+    order: Order,
+    actor: ReceiptAccessActor,
+    action: 'QUERY' | 'DOWNLOAD',
+  ): void {
+    if (actor.isAdminOrSupport) {
+      if (actor.merchantScope && actor.merchantScope !== 'COCOA_ECOMMERCE') {
+        this.logger.warn(
+          `receipt_${action.toLowerCase()}_audit orderId=${order.id} actorType=ADMIN outcome=DENIED_MERCHANT_SCOPE`,
+        );
+        throw new ForbiddenException({
+          code: 'RECEIPT_ACCESS_FORBIDDEN',
+          message: 'No tiene permisos sobre el comercio de esta orden.',
+        });
+      }
+      return;
+    }
+
+    if (order.customerId) {
+      if (!actor.userId || actor.userId !== order.customerId) {
+        this.logger.warn(
+          `receipt_${action.toLowerCase()}_audit orderId=${order.id} actorType=CUSTOMER outcome=DENIED_IDOR`,
+        );
+        throw new ForbiddenException({
+          code: 'RECEIPT_ACCESS_FORBIDDEN',
+          message: 'No tiene permiso para acceder al comprobante de esta orden.',
+        });
+      }
+      return;
+    }
+
+    const token = actor.guestAccessToken?.trim();
+    if (!token || !order.guestOrderAccessTokenHash) {
+      this.logger.warn(
+        `receipt_${action.toLowerCase()}_audit orderId=${order.id} actorType=GUEST outcome=DENIED_TOKEN`,
+      );
+      throw new ForbiddenException({
+        code: 'RECEIPT_ACCESS_FORBIDDEN',
+        message: 'Token de acceso de invitado inválido o ausente.',
+      });
+    }
+
+    const providedHash = hashGuestToken(token);
+    const expectedBuf = Buffer.from(order.guestOrderAccessTokenHash, 'utf8');
+    const providedBuf = Buffer.from(providedHash, 'utf8');
+    if (
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      this.logger.warn(
+        `receipt_${action.toLowerCase()}_audit orderId=${order.id} actorType=GUEST outcome=DENIED_TOKEN_MISMATCH`,
+      );
+      throw new ForbiddenException({
+        code: 'RECEIPT_ACCESS_FORBIDDEN',
+        message: 'Token de acceso de invitado inválido o ausente.',
+      });
+    }
+  }
+
+  private assertSafeStorageKey(storageKey: string): void {
+    if (
+      !storageKey ||
+      storageKey.includes('..') ||
+      storageKey.includes('\\') ||
+      storageKey.startsWith('/') ||
+      storageKey.includes('\0')
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_RECEIPT_STORAGE_KEY',
+        message: 'Clave interna de almacenamiento inválida.',
+      });
+    }
+  }
+
+  private resolveExtensionFromMime(mimeType: string): string {
+    const clean = (mimeType || '').split(';')[0].trim().toLowerCase();
+    switch (clean) {
+      case 'application/pdf':
+        return 'pdf';
+      case 'image/png':
+        return 'png';
+      case 'image/jpeg':
+        return 'jpg';
+      case 'application/json':
+        return 'json';
+      default:
+        return 'bin';
+    }
+  }
+
+  private describeActorType(actor: ReceiptAccessActor): string {
+    if (actor.isAdminOrSupport) return 'ADMIN';
+    if (actor.userId) return 'CUSTOMER';
+    return 'GUEST';
   }
 }
