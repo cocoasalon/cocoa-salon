@@ -93,6 +93,19 @@ export class CuboService {
       });
     }
 
+    const rawPaymentDecimal = new Decimal(input.payment.amount);
+    if (
+      !rawPaymentDecimal.isFinite() ||
+      rawPaymentDecimal.lte(0) ||
+      rawPaymentDecimal.decimalPlaces() > 2
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_CUBO_AMOUNT',
+        message:
+          'El monto del pago debe ser positivo y tener como máximo 2 decimales.',
+      });
+    }
+
     const built = this.payloadBuilder.build({
       orderId: input.order.id,
       orderNumber: input.order.orderNumber,
