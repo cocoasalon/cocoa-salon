@@ -11,6 +11,10 @@ import * as crypto from 'node:crypto';
 import { Repository } from 'typeorm';
 import { PaymentAttempt } from '../../entities/payment-attempt.entity';
 import { PaymentEvent } from '../../entities/payment-event.entity';
+import {
+  CuboWebhookVerificationResult,
+  CuboWebhookVerificationService,
+} from './cubo-webhook-verification.service';
 import { CuboWebhookDto } from './dto/cubo-webhook.dto';
 
 export const CUBO_WEBHOOK_VERIFIER = Symbol('CUBO_WEBHOOK_VERIFIER');
@@ -28,6 +32,7 @@ export interface CuboWebhookAck {
   duplicate: boolean;
   eventKey: string;
   associated: boolean;
+  verification?: CuboWebhookVerificationResult;
 }
 
 const SENSITIVE_KEYS = new Set([
@@ -56,6 +61,8 @@ export class CuboWebhookService {
     private readonly attemptRepository: Repository<PaymentAttempt>,
     @InjectRepository(PaymentEvent)
     private readonly eventRepository: Repository<PaymentEvent>,
+    @Optional()
+    private readonly verificationService?: CuboWebhookVerificationService,
     @Optional()
     @Inject(CUBO_WEBHOOK_VERIFIER)
     private readonly verifier?: CuboWebhookVerifier,
@@ -98,13 +105,26 @@ export class CuboWebhookService {
         rawPayload: sanitizedPayload,
         processedAt: new Date(payload.processedAt),
       });
-      await this.eventRepository.save(event);
+      const savedEvent = await this.eventRepository.save(event);
+
+      let verification: CuboWebhookVerificationResult | undefined;
+      if (this.verificationService) {
+        try {
+          verification =
+            await this.verificationService.verifyPersistedEvent(savedEvent);
+        } catch (verifyErr: any) {
+          this.logger.warn(
+            `cubo_webhook_verification_deferred eventKey=${eventKey} code=${verifyErr?.code || 'VERIFY_ERR'}`,
+          );
+        }
+      }
 
       return {
         received: true,
         duplicate: false,
         eventKey,
         associated: Boolean(attempt),
+        ...(verification ? { verification } : {}),
       };
     } catch (err: any) {
       if (
