@@ -4,6 +4,9 @@ export interface Proveedor {
   id: string;
   provider: string;
   phone: string;
+  contactName: string;
+  email: string;
+  address: string;
 }
 
 export interface BackendSupplier {
@@ -38,5 +41,7 @@ export interface ApiErrorPayload {
   message?: string | string[];
   error?: string;
   statusCode?: number;
+  code?: string;
+  details?: { field: string; errors: string[] }[];
 }
 

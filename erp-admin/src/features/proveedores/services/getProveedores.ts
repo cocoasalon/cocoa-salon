@@ -42,6 +42,9 @@ export async function getProveedores({
       id: supplier.id,
       provider: supplier.name,
       phone: supplier.phone ?? "",
+      contactName: supplier.contactName ?? "",
+      email: supplier.email ?? "",
+      address: supplier.address ?? "",
     })),
     pagination: body.meta,
   };
