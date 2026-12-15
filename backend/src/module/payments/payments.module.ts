@@ -1,14 +1,34 @@
-import { Module } from '@nestjs/common';
+import { Injectable, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { PaymentsController } from './payments.controller';
-import { PaymentsService } from './payments.service';
-import { CuboModule } from './providers/cubo/cubo.module';
-import { Payment } from './entities/payment.entity';
+import { AuthModule } from '../auth/auth.module';
+import { Order } from '../orders/entities/order.entity';
 import { PaymentAttempt } from './entities/payment-attempt.entity';
 import { PaymentEvent } from './entities/payment-event.entity';
 import { PaymentReceipt } from './entities/payment-receipt.entity';
-import { Order } from '../orders/entities/order.entity';
-import { AuthModule } from '../auth/auth.module';
+import { Payment } from './entities/payment.entity';
+import {
+  PAYMENT_COMPLETION_PORT,
+  PaymentCompletionEvent,
+  PaymentCompletionPort,
+} from './interfaces/payment-completion.interface';
+import { PaymentsController } from './payments.controller';
+import { PaymentsService } from './payments.service';
+import { CuboModule } from './providers/cubo/cubo.module';
+
+@Injectable()
+export class PaymentCompletionDispatcher implements PaymentCompletionPort {
+  private handler?: PaymentCompletionPort;
+
+  registerHandler(handler: PaymentCompletionPort): void {
+    this.handler = handler;
+  }
+
+  async onPaymentCompleted(event: PaymentCompletionEvent): Promise<void> {
+    if (this.handler) {
+      await this.handler.onPaymentCompleted(event);
+    }
+  }
+}
 
 @Module({
   imports: [
@@ -23,7 +43,20 @@ import { AuthModule } from '../auth/auth.module';
     CuboModule,
   ],
   controllers: [PaymentsController],
-  providers: [PaymentsService],
-  exports: [PaymentsService, CuboModule, TypeOrmModule],
+  providers: [
+    PaymentsService,
+    PaymentCompletionDispatcher,
+    {
+      provide: PAYMENT_COMPLETION_PORT,
+      useExisting: PaymentCompletionDispatcher,
+    },
+  ],
+  exports: [
+    PaymentsService,
+    CuboModule,
+    TypeOrmModule,
+    PaymentCompletionDispatcher,
+    PAYMENT_COMPLETION_PORT,
+  ],
 })
 export class PaymentsModule {}

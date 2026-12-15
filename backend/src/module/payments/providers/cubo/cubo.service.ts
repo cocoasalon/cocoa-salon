@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -66,7 +67,8 @@ export class CuboService {
   constructor(
     @InjectRepository(PaymentAttempt)
     private readonly attemptRepository: Repository<PaymentAttempt>,
-    private readonly dataSource: DataSource,
+    @Optional()
+    private readonly dataSource: DataSource | undefined,
     private readonly providerService: CuboProviderService,
     private readonly payloadBuilder: CuboPaymentPayloadBuilder,
     @Inject(CUBO_PAYMENT_PROVIDER)
@@ -377,7 +379,8 @@ export class CuboService {
     attemptId: string,
     patch: Partial<PaymentAttempt>,
   ): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
+    const txRunner = this.dataSource ?? this.attemptRepository.manager;
+    await txRunner.transaction(async (manager) => {
       await manager.update(PaymentAttempt, { id: attemptId }, patch);
     });
   }

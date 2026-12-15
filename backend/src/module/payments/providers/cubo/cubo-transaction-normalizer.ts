@@ -1,3 +1,4 @@
+import { Injectable } from '@nestjs/common';
 import Decimal from 'decimal.js';
 import { CuboProviderError } from './cubo-payment-provider.interface';
 
@@ -231,4 +232,15 @@ export function normalizeCuboTransaction(
     processedAt,
     contractValidated: false,
   };
+}
+
+@Injectable()
+export class CuboTransactionNormalizer {
+  normalize(
+    raw: unknown,
+    expected: ExpectedCuboAttemptContext,
+    correlationId = 'normalizer',
+  ): NormalizedCuboTransaction {
+    return normalizeCuboTransaction(raw, expected, correlationId);
+  }
 }
