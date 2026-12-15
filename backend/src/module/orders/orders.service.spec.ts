@@ -410,10 +410,10 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         contactSnapshot: expect.objectContaining({ webCheckout: true }),
       }));
 
-      // Verificación de incremento de métricas
-      expect(mockUser.totalOrders).toBe(3);
-      expect(mockUser.totalSpent).toBe('300.00'); // 200 + 100
-      expect(mockUser.lastOrderAt).toBeDefined();
+      // En creación pendiente CUBO no se incrementan métricas de gasto/órdenes pagadas del Customer
+      expect(mockUser.totalOrders).toBe(2);
+      expect(mockUser.totalSpent).toBe('200.00');
+      expect(mockUser.lastOrderAt).toBeNull();
     });
   });
 

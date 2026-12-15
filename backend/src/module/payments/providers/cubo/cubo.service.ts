@@ -50,6 +50,7 @@ export interface GenerateCuboOneUseLinkInput {
   globalDiscountTotal?: string | number;
   externalBranchId?: number;
   correlationId?: string;
+  existingAttemptId?: string;
 }
 
 export interface CuboOneUseLinkResult {
@@ -140,16 +141,33 @@ export class CuboService {
       });
     }
 
-    // 2. Persistir PaymentAttempt en estado PENDING ANTES de invocar red externa
-    const attemptId = randomUUID();
-    const pendingAttempt = this.attemptRepository.create({
-      id: attemptId,
-      paymentId: input.payment.id,
-      expectedAmountCents: built.amountCents,
-      currency: 'USD',
-      status: PaymentAttemptStatus.PENDING,
-    });
-    await this.attemptRepository.save(pendingAttempt);
+    // 2. Reutilizar PaymentAttempt PENDING pre-creado en la transacción local o persistir uno nuevo ANTES de red
+    let attemptId: string;
+    if (input.existingAttemptId) {
+      const existingPending = await this.attemptRepository.findOne({
+        where: {
+          id: input.existingAttemptId,
+          paymentId: input.payment.id,
+        },
+      });
+      if (!existingPending) {
+        throw new NotFoundException({
+          code: 'CUBO_ATTEMPT_NOT_FOUND',
+          message: 'El intento de pago inicial no existe.',
+        });
+      }
+      attemptId = existingPending.id;
+    } else {
+      attemptId = randomUUID();
+      const pendingAttempt = this.attemptRepository.create({
+        id: attemptId,
+        paymentId: input.payment.id,
+        expectedAmountCents: built.amountCents,
+        currency: 'USD',
+        status: PaymentAttemptStatus.PENDING,
+      });
+      await this.attemptRepository.save(pendingAttempt);
+    }
 
     const requestPayload = {
       ...built.payload,

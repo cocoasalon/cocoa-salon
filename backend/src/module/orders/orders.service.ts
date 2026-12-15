@@ -13,6 +13,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, EntityManager, IsNull, Brackets } from 'typeorm';
 import * as crypto from 'crypto';
+import Decimal from 'decimal.js';
 import { Order } from './entities/order.entity';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderItem } from './entities/order-item.entity';
@@ -51,6 +52,14 @@ import { MovementType } from '../inventory/enums/movement-type.enum';
 import { MovementChannel } from '../inventory/enums/movement-channel.enum';
 import { Payment } from '../payments/entities/payment.entity';
 import { PaymentStatus } from '../payments/enums/payment-status.enum';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../payments/entities/payment-attempt.entity';
+import {
+  CuboService,
+  GenerateCuboOneUseLinkInput,
+} from '../payments/providers/cubo/cubo.service';
 import { CustomerAddress } from '../customers/entities/customer-address.entity';
 import { Cart } from '../cart/entities/cart.entity';
 import { CheckoutIdempotency } from './entities/checkout-idempotency.entity';
@@ -113,6 +122,8 @@ export class OrdersService {
     private readonly inventoryAvailabilityService?: InventoryAvailabilityService,
     @Optional()
     private readonly legalAcceptanceService?: LegalAcceptanceService,
+    @Optional()
+    private readonly cuboService?: CuboService,
   ) {}
 
   public getPricingService(): OrderPricingService | undefined {
@@ -899,6 +910,7 @@ export class OrdersService {
 
     let createdOrder: Order | undefined;
     let checkoutCorrelationId: string | null = null;
+    let postCommitCuboInput: GenerateCuboOneUseLinkInput | null = null;
     const updatedInventories: { inventory: Inventory; productId: string }[] = [];
 
     try {
@@ -1698,22 +1710,36 @@ export class OrdersService {
         }
         await tx.save(OrderDelivery, orderDelivery);
 
-        const initialPaymentStatus = PaymentStatus.PENDING;
-
-        // K. Crear pago asociado exclusivo CUBO (sin PAN, CVV ni simulación)
+        // K. Crear pago asociado exclusivo CUBO en estado PENDING (sin PAN, CVV, simulación ni aprobación anticipada)
         const payment = tx.create(Payment, {
           orderId: savedOrder.id,
           paymentMethod: PaymentMethod.CUBO,
           provider: PaymentProvider.CUBO,
           amount: savedOrder.totalAmount,
-          status: initialPaymentStatus,
+          currency: 'USD',
+          status: PaymentStatus.PENDING,
           cardLastFour: null,
           cardBrand: null,
           externalReference: checkoutCorrelationId,
           approvedAt: null,
-          responseCode: 'PENDING',
+          failedAt: null,
+          responseCode: null,
         });
-        await tx.save(Payment, payment);
+        const savedPayment = await tx.save(Payment, payment);
+
+        // K2. Persistir PaymentAttempt inicial PENDING dentro de la misma transacción local pre-red
+        const expectedAmountCents = new Decimal(savedOrder.totalAmount)
+          .mul(100)
+          .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+          .toNumber();
+
+        const initialAttempt = tx.create(PaymentAttempt, {
+          paymentId: savedPayment.id,
+          expectedAmountCents,
+          currency: 'USD',
+          status: PaymentAttemptStatus.PENDING,
+        });
+        const savedAttempt = await tx.save(PaymentAttempt, initialAttempt);
 
         // J. Guardar dirección permanente si corresponde
         if (
@@ -1746,27 +1772,38 @@ export class OrdersService {
           await tx.delete(CartItem, { cart: { id: userCart.id } });
         }
 
-        // L. Actualizar métricas de Customer una sola vez con marca de conteo (Requerimientos 13 y 14)
-        if (customerId && !savedOrder.customerMetricsCountedAt) {
-          savedOrder.customerMetricsCountedAt = new Date();
-          await tx.save(Order, savedOrder);
-
-          const userObj = await tx.findOne(Customer, {
-            where: { id: customerId },
-          });
-          if (userObj) {
-            userObj.totalOrders = Number(userObj.totalOrders || 0) + 1;
-            const currentSpent = Number(userObj.totalSpent || 0);
-            const orderTotal = Number(savedOrder.totalAmount || 0);
-            userObj.totalSpent = (currentSpent + orderTotal).toFixed(2);
-            userObj.lastOrderAt = savedOrder.createdAt || new Date();
-            await tx.save(Customer, userObj);
-          }
-        }
+        // L. En creación pendiente CUBO NO se incrementan métricas de gasto/órdenes pagadas del Customer ni se aprueba pago
 
         if (rawGuestAccessToken) {
           (savedOrder as any).guestOrderAccessToken = rawGuestAccessToken;
         }
+
+        postCommitCuboInput = {
+          order: {
+            id: savedOrder.id,
+            orderNumber: savedOrder.orderNumber,
+            totalAmount: savedOrder.totalAmount,
+          },
+          payment: {
+            id: savedPayment.id,
+            amount: savedPayment.amount,
+            currency: savedPayment.currency || 'USD',
+          },
+          contact: {
+            fullName: savedOrder.customerName,
+            email: savedOrder.customerEmail,
+            phone: savedOrder.customerPhone || contact.phone,
+          },
+          items: loadedItemsData.map((loaded) => ({
+            name: loaded.product.commercialName || 'Producto COCOA',
+            quantity: loaded.itemDto.quantity,
+            unitPrice: loaded.effectivePrice.toFixed(2),
+          })),
+          shippingTotal: savedOrder.deliveryCost,
+          globalDiscountTotal: '0.00',
+          correlationId: checkoutCorrelationId ?? undefined,
+          existingAttemptId: savedAttempt.id,
+        };
 
         // M. Construir y guardar responseBody inmutable en la Idempotencia (Requerimientos 15, 16 y 17)
         const responseBody = {
@@ -1837,6 +1874,16 @@ export class OrdersService {
 
         return responseBody;
       });
+
+      if (this.cuboService && postCommitCuboInput) {
+        const cuboLink =
+          await this.cuboService.generateOneUseLink(postCommitCuboInput);
+        if (result?.data) {
+          (result.data as Record<string, any>).attemptId = cuboLink.attemptId;
+          (result.data as Record<string, any>).redirectUrl =
+            cuboLink.redirectUrl;
+        }
+      }
 
       if (this.outboxService) {
         this.outboxService.processPendingEvents().catch(() => {});
