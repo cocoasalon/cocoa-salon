@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { cuboConfig } from '../../../../config/cubo.config';
+import { Order } from '../../../orders/entities/order.entity';
 import { CuboProviderService } from '../../cubo-provider.service';
 import { PaymentAttempt } from '../../entities/payment-attempt.entity';
 import { PaymentEvent } from '../../entities/payment-event.entity';
@@ -16,22 +17,27 @@ import { CuboHttpAdapter } from './cubo-http.adapter';
 import { CuboPaymentPayloadBuilder } from './cubo-payment-payload.builder';
 import { CUBO_PAYMENT_PROVIDER } from './cubo-payment-provider.interface';
 import { CuboTransactionNormalizer } from './cubo-transaction-normalizer';
+import { CuboPaymentsController } from './cubo-payments.controller';
+import { CuboStatusService } from './cubo-status.service';
 import { CuboService } from './cubo.service';
 
 @Module({
   imports: [
     ConfigModule.forFeature(cuboConfig),
     TypeOrmModule.forFeature([
+      Order,
       Payment,
       PaymentAttempt,
       PaymentEvent,
       PaymentReceipt,
     ]),
   ],
+  controllers: [CuboPaymentsController],
   providers: [
     CuboProviderService,
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
+    CuboStatusService,
     CuboService,
     {
       provide: CLOCK_PORT,
@@ -51,6 +57,7 @@ import { CuboService } from './cubo.service';
     CuboProviderService,
     CuboPaymentPayloadBuilder,
     CuboTransactionNormalizer,
+    CuboStatusService,
     CuboService,
     CUBO_PAYMENT_PROVIDER,
     CLOCK_PORT,

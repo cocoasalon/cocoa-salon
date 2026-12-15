@@ -82,6 +82,8 @@ describe('BE-CUBO-10: Integración Modular CuboModule / PaymentsModule y Base de
         },
       ],
     })
+      .overrideProvider(getRepositoryToken(Order))
+      .useValue({})
       .overrideProvider(getRepositoryToken(Payment))
       .useValue({})
       .overrideProvider(getRepositoryToken(PaymentAttempt))

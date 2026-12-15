@@ -1821,15 +1821,22 @@ export class OrdersService {
         const responseBody = {
           success: true,
           data: {
+            orderId: savedOrder.id,
             orderNumber: savedOrder.orderNumber,
             status: savedOrder.status,
             paymentMethod,
             paymentStatus: payment.status,
+            attemptId: savedAttempt.id,
+            linkStatus: 'GENERATING' as 'GENERATING' | 'AVAILABLE',
+            paymentUrl: null as string | null,
+            expiresAt: null as string | null,
             paymentDeadline: savedOrder.paymentDeadline
               ? savedOrder.paymentDeadline.toISOString()
               : null,
             subtotal: savedOrder.subtotal,
+            discount: savedOrder.discountTotal,
             discountTotal: savedOrder.discountTotal,
+            shippingCost: savedOrder.deliveryCost,
             shippingTotal: savedOrder.deliveryCost,
             total: savedOrder.totalAmount,
             ...(rawGuestAccessToken
@@ -1903,9 +1910,12 @@ export class OrdersService {
         const cuboLink =
           await this.cuboService.generateOneUseLink(postCommitCuboInput);
         if (result?.data) {
-          (result.data as Record<string, any>).attemptId = cuboLink.attemptId;
-          (result.data as Record<string, any>).redirectUrl =
-            cuboLink.redirectUrl;
+          const dataObj = result.data as Record<string, any>;
+          dataObj.attemptId = cuboLink.attemptId;
+          dataObj.linkStatus = 'AVAILABLE';
+          dataObj.paymentUrl = cuboLink.redirectUrl;
+          dataObj.redirectUrl = cuboLink.redirectUrl;
+          dataObj.expiresAt = null;
         }
         if (
           normalizedIdempotencyKey &&
@@ -2049,7 +2059,10 @@ export class OrdersService {
           data: {
             ...(base?.data || {}),
             attemptId: attempt.id,
+            linkStatus: 'AVAILABLE',
+            paymentUrl: attempt.redirectUrl,
             redirectUrl: attempt.redirectUrl,
+            expiresAt: attempt.expiresAt ? attempt.expiresAt.toISOString() : null,
           },
         };
         if (typeof this.idempotencyRepository?.update === 'function') {
@@ -2125,7 +2138,10 @@ export class OrdersService {
             data: {
               ...(base?.data || {}),
               attemptId: cuboLink.attemptId,
+              linkStatus: 'AVAILABLE',
+              paymentUrl: cuboLink.redirectUrl,
               redirectUrl: cuboLink.redirectUrl,
+              expiresAt: null,
             },
           };
           if (typeof this.idempotencyRepository?.update === 'function') {

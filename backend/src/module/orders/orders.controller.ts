@@ -52,7 +52,8 @@ export class OrdersController {
   })
   @ApiResponse({
     status: 201,
-    description: 'Orden y pago creados exitosamente',
+    description:
+      'Orden y pago Cubo creados en estado PENDING. Devuelve orderId, orderNumber, paymentMethod (CUBO), paymentStatus (PENDING), attemptId, linkStatus (GENERATING|AVAILABLE), paymentUrl (solo cuando está persistido) y expiresAt.',
   })
   @ApiResponse({
     status: 400,

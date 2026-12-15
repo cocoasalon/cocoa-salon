@@ -289,11 +289,19 @@ describe('BE-CUBO-12: Creación del pedido y pago inicial pendiente CUBO', () =>
     );
 
     expect(result.success).toBe(true);
+    expect(result.data.orderId).toBe('order-uuid-1');
     expect(result.data.paymentMethod).toBe(PaymentMethod.CUBO);
     expect(result.data.paymentStatus).toBe(PaymentStatus.PENDING);
+    expect(result.data.linkStatus).toBe('AVAILABLE');
+    expect(result.data.paymentUrl).toBe(
+      'https://checkout.cubopago.com/pay/tok_test_123',
+    );
     expect(result.data.redirectUrl).toBe(
       'https://checkout.cubopago.com/pay/tok_test_123',
     );
+    expect(result.data.expiresAt).toBeNull();
+    expect(result.data.discount).toBe('0.00');
+    expect(result.data.shippingCost).toBe('0.00');
     expect(result.data.attemptId).toBe('attempt-uuid-1');
 
     // Orden persistida con snapshots y estado inicial NEW
