@@ -10,6 +10,8 @@ import { OrderStatus } from '../enums/order-status.enum';
 import { DeliveryMethod } from '../enums/delivery-method.enum';
 import { UpdateOrderStatusDto } from '../dto/update-order-status.dto';
 import { Payment } from '../../payments/entities/payment.entity';
+import { PaymentMethod } from '../../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../../payments/enums/payment-provider.enum';
 import { PaymentStatus } from '../../payments/enums/payment-status.enum';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { OrderStateMachineService, OrderSideEffect } from './order-state-machine.service';
@@ -255,6 +257,37 @@ export class OrderStateTransitionService {
       ? crypto.randomUUID()
       : Math.random().toString(36).substring(2, 15);
 
+    // Regla CUBO: ninguna orden CUBO puede avanzar a preparación/ruta/retiro/entrega sin pago APPROVED verificado
+    if (
+      newStatus !== OrderStatus.NEW &&
+      newStatus !== OrderStatus.CANCELLED
+    ) {
+      let cuboPayment = order.payment;
+      if (!cuboPayment && typeof tx.findOne === 'function') {
+        const maybeCuboPayment = await tx.findOne(Payment, {
+          where: { orderId: order.id },
+        });
+        if (maybeCuboPayment && maybeCuboPayment.orderId === order.id) {
+          cuboPayment = maybeCuboPayment;
+        }
+      }
+      const isCuboOrder =
+        (order as any).paymentMethod === PaymentMethod.CUBO ||
+        cuboPayment?.paymentMethod === PaymentMethod.CUBO ||
+        cuboPayment?.provider === PaymentProvider.CUBO;
+
+      if (isCuboOrder && cuboPayment?.status !== PaymentStatus.APPROVED) {
+        throw new BadRequestException({
+          success: false,
+          error: {
+            code: 'ORDER_NOT_PAID',
+            message:
+              'No se puede avanzar o entregar una orden CUBO sin pago previamente verificado y aprobado.',
+          },
+        });
+      }
+    }
+
     // Reglas para entrega presencial
     if (
       order.deliveryMethod === DeliveryMethod.PICKUP &&
@@ -271,8 +304,13 @@ export class OrderStateTransitionService {
       }
 
       if (payment && payment.orderId === order.id) {
+        const isCuboPayment =
+          (order as any).paymentMethod === PaymentMethod.CUBO ||
+          payment.paymentMethod === PaymentMethod.CUBO ||
+          payment.provider === PaymentProvider.CUBO;
+
         if (payment.status === PaymentStatus.PENDING) {
-          if (updateStatusDto.confirmPayment) {
+          if (updateStatusDto.confirmPayment && !isCuboPayment) {
             payment.status = PaymentStatus.APPROVED;
             payment.approvedAt = new Date();
             if (updateStatusDto.paymentReference) {

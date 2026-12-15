@@ -11,6 +11,7 @@ import { OrderItem } from '../entities/order-item.entity';
 import { OrderStatusHistory } from '../entities/order-status-history.entity';
 import { Payment } from '../../payments/entities/payment.entity';
 import { PaymentMethod } from '../../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../../payments/enums/payment-provider.enum';
 import { PaymentStatus } from '../../payments/enums/payment-status.enum';
 import { InventoryReservation } from '../../inventory/entities/inventory-reservation.entity';
 import { ReservationStatus } from '../../inventory/enums/reservation-status.enum';
@@ -193,6 +194,35 @@ export class OrderCancellationCoordinatorService {
 
       if (payment) {
         if (payment.status === PaymentStatus.APPROVED) {
+          const isCuboPayment =
+            payment.paymentMethod === PaymentMethod.CUBO ||
+            payment.provider === PaymentProvider.CUBO ||
+            (order as any).paymentMethod === PaymentMethod.CUBO;
+
+          if (isCuboPayment) {
+            if (options?.simulateGateway) {
+              throw new BadRequestException({
+                code: 'CUBO_SIMULATED_REFUND_FORBIDDEN',
+                message:
+                  'Los reembolsos de pagos CUBO no admiten simulación automática; requieren gestión manual controlada.',
+              });
+            }
+            const idempotencyKey =
+              options?.refundIdempotencyKey ||
+              payment.refundIdempotencyKey ||
+              `ref-key-${activeCorrelationId}-${order.id}`;
+
+            payment.status = PaymentStatus.REFUND_PENDING;
+            payment.refundPendingAt = new Date();
+            payment.refundIdempotencyKey = idempotencyKey;
+            payment.refundReason =
+              reason ||
+              `Solicitud de reembolso manual por cancelación de pedido CUBO ${order.orderNumber || order.id}`;
+            payment.externalReference =
+              payment.externalReference || activeCorrelationId;
+            await tx.save(Payment, payment);
+            paymentUpdatedStatus = PaymentStatus.REFUND_PENDING;
+          } else {
           // BE-FIX-ORD-06: Desacoplamiento de stock físico y dinero.
           // El stock se restauró físicamente en el paso anterior.
           // El dinero no simula una devolución exitosa sin pasarela.
@@ -226,6 +256,7 @@ export class OrderCancellationCoordinatorService {
           }
           payment.externalReference = payment.externalReference || activeCorrelationId;
           await tx.save(Payment, payment);
+          }
         } else {
           payment.status = PaymentStatus.CANCELLED;
           payment.externalReference = payment.externalReference || activeCorrelationId;
