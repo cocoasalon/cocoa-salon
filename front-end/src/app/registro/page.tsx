@@ -19,6 +19,7 @@ import type { RegisterFormValues, RegisterRequest } from "@/types/auth/auth.type
 import type { Department, District } from "@/types/locations/location.types";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, Eye, EyeOff, Mail } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
@@ -409,6 +410,16 @@ export default function RegistroPage() {
               </button>
             </div>
           </form>
+
+          <p className="mt-5 text-center text-sm text-[#8b8b8b]">
+            ¿Ya tienes una cuenta?{" "}
+            <Link
+              href="/login"
+              className="font-semibold text-brand-text-oscuro underline-offset-4 transition hover:text-brand-primary hover:underline focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-primary/20"
+            >
+              Inicia sesión
+            </Link>
+          </p>
         </main>
         </>
       )}
