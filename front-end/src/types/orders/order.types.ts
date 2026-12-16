@@ -5,6 +5,9 @@ import type {
 } from "@/types/checkout/checkout.types";
 
 export type OrderListItem = {
+  id?: string;
+  /** Pending API capability: absence must not authorize cancellation. */
+  canCancel?: boolean;
   orderNumber: string;
   createdAt: string;
   status: OrderStatus;

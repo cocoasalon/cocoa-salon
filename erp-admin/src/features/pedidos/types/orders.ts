@@ -24,6 +24,8 @@ export interface AdminOrdersResponse {
 }
 
 export interface AdminOrderDetail extends AdminOrderListItem {
+  /** Must be authorized by the API for the current staff member. */
+  canCancel?: boolean;
   legalAcceptances?: LegalAcceptanceRecord[];
   subtotal: string;
   discountTotal: string;

@@ -4,10 +4,10 @@ import LegalAcceptanceHistory from "@/components/ui/LegalAcceptanceHistory";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { ArrowLeft, MapPin, PackageCheck } from "lucide-react";
-import { getOrder, updateOrderStatus } from "@/features/pedidos/services/orders.service";
+import { cancelOrder, getOrder, updateOrderStatus } from "@/features/pedidos/services/orders.service";
 import type { AdminOrderDetail, OrderStatus } from "@/features/pedidos/types/orders";
 import { getOrderStatusTransitions, statusColors, statusLabels as labels } from "@/features/pedidos/constants/order-status";
 
@@ -40,6 +40,9 @@ export default function VentaDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showPaymentConfirmation, setShowPaymentConfirmation] = useState(false);
+  const [showCancellation, setShowCancellation] = useState(false);
+  const [cancellationNotes, setCancellationNotes] = useState("");
+  const saveRequestRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -69,6 +72,7 @@ export default function VentaDetailPage() {
   const paymentStatus = order?.payment?.status ?? order?.paymentStatus;
   const nextStatuses = order
     ? getOrderStatusTransitions(order.status, deliveryType)
+        .filter((status) => status !== "CANCELLED" || order.canCancel === true)
     : [];
   const canSaveStatus = !saving && nextStatuses.includes(selectedStatus);
 
@@ -80,6 +84,11 @@ export default function VentaDetailPage() {
 
   function handleSaveClick() {
     if (!canSaveStatus) return;
+    if (selectedStatus === "CANCELLED") {
+      setCancellationNotes("");
+      setShowCancellation(true);
+      return;
+    }
     if (requiresPaymentConfirmation) {
       setShowPaymentConfirmation(true);
       return;
@@ -87,26 +96,39 @@ export default function VentaDetailPage() {
     void saveStatus();
   }
 
-  async function saveStatus(paymentConfirmed = false) {
-    if (!order || !canSaveStatus || (requiresPaymentConfirmation && !paymentConfirmed)) return;
+  async function saveStatus(paymentConfirmed = false, cancellationConfirmed = false) {
+    if (saveRequestRef.current || !order || order.orderNumber !== orderNumber || !canSaveStatus ||
+      (requiresPaymentConfirmation && !paymentConfirmed) ||
+      (selectedStatus === "CANCELLED" && (!cancellationConfirmed || order.canCancel !== true))) return;
 
+    saveRequestRef.current = true;
     setShowPaymentConfirmation(false);
     setSaving(true);
     setError(null);
     try {
-      await updateOrderStatus(
-        order.orderNumber,
-        selectedStatus,
-        requiresPaymentConfirmation ? { confirmPayment: true } : undefined,
-      );
+      if (selectedStatus === "CANCELLED") {
+        await cancelOrder(order.id, cancellationNotes);
+      } else {
+        await updateOrderStatus(
+          order.orderNumber,
+          selectedStatus,
+          requiresPaymentConfirmation ? { confirmPayment: true } : undefined,
+        );
+      }
+      setShowCancellation(false);
       await load();
     } catch (caught) {
+      if (selectedStatus === "CANCELLED") {
+        setShowCancellation(false);
+        await load();
+      }
       setError(
         caught instanceof Error
           ? caught.message
           : "No se pudo actualizar el estado.",
       );
     } finally {
+      saveRequestRef.current = false;
       setSaving(false);
     }
   }
@@ -226,6 +248,38 @@ export default function VentaDetailPage() {
             className="min-h-11 rounded-lg bg-brand-primary px-4 py-2 text-sm font-semibold text-brand-text-claro hover:bg-brand-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
           >
             Confirmar cobro y entregar
+          </button>
+        </div>
+      </Modal>
+      <Modal
+        isOpen={showCancellation}
+        onClose={() => { if (!saveRequestRef.current) setShowCancellation(false); }}
+        title="Cancelar pedido"
+        size="md"
+      >
+        <p className="mt-3 text-sm text-slate-600">
+          ¿Confirmas la cancelación del pedido <strong>#{order.orderNumber}</strong>?
+          Si su estado cambió, la solicitud podría ser rechazada.
+        </p>
+        <label htmlFor="order-cancellation-notes" className="mt-4 block text-sm font-medium">
+          Motivo (opcional)
+        </label>
+        <textarea
+          id="order-cancellation-notes"
+          value={cancellationNotes}
+          onChange={(event) => setCancellationNotes(event.target.value)}
+          disabled={saving}
+          rows={3}
+          className="mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm focus-visible:outline-brand-primary"
+        />
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <button type="button" disabled={saving} onClick={() => setShowCancellation(false)}
+            className="min-h-11 rounded-lg border border-brand-primary px-4 py-2 text-sm font-semibold text-brand-primary disabled:opacity-50">
+            Volver
+          </button>
+          <button type="button" disabled={saving || !canSaveStatus} onClick={() => void saveStatus(false, true)}
+            className="min-h-11 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
+            {saving ? "Cancelando..." : "Confirmar cancelación"}
           </button>
         </div>
       </Modal>
