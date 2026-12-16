@@ -10,6 +10,7 @@ import { ArrowLeft, MapPin, PackageCheck } from "lucide-react";
 import { cancelOrder, getOrder, updateOrderStatus } from "@/features/pedidos/services/orders.service";
 import type { AdminOrderDetail, OrderStatus } from "@/features/pedidos/types/orders";
 import { getOrderStatusTransitions, statusColors, statusLabels as labels } from "@/features/pedidos/constants/order-status";
+import { isPosSale, saleChannelLabel, saleDeliveryLabel, saleStatusPresentation } from "@/features/pedidos/constants/sales";
 
 
 
@@ -24,14 +25,13 @@ const date = (value?: string | null) =>
         timeStyle: "short",
       }).format(new Date(value))
     : "No disponible";
-const deliveryLabel = (value?: string) =>
-  value === "HOME_DELIVERY" ? "Entrega a domicilio" : "Retiro en tienda";
-const paymentLabel = (value?: string | null) =>
-  value === "CARD"
-    ? "Pago con tarjeta"
-    : value === "PAY_AT_STORE"
-      ? "Pago en local"
-      : "No disponible";
+const paymentLabel = (value?: string | null) => {
+  const labels: Record<string, string> = {
+    CARD: "Pago con tarjeta", PAY_AT_STORE: "Pago en local", CASH: "Efectivo",
+    TRANSFER: "Transferencia bancaria", CUBO: "Cubo",
+  };
+  return value ? labels[value] ?? value : "No disponible";
+};
 
 export default function VentaDetailPage() {
   const { orderNumber } = useParams<{ orderNumber: string }>();
@@ -51,7 +51,7 @@ export default function VentaDetailPage() {
     try {
       const data = await getOrder(orderNumber);
       setOrder(data);
-      setSelectedStatus(data.status);
+      setSelectedStatus(data.status === "COMPLETED" ? "DELIVERED" : data.status);
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -67,10 +67,11 @@ export default function VentaDetailPage() {
     void load();
   }, [load]);
 
-  const deliveryType = order?.delivery?.deliveryType ?? order?.deliveryType;
+  const isPos = order ? isPosSale(order) : false;
+  const deliveryType = order?.delivery?.deliveryType || order?.deliveryType || order?.deliveryMethod || undefined;
   const paymentMethod = order?.payment?.method ?? order?.paymentMethod;
   const paymentStatus = order?.payment?.status ?? order?.paymentStatus;
-  const nextStatuses = order
+  const nextStatuses = order && !isPos && order.status !== "COMPLETED"
     ? getOrderStatusTransitions(order.status, deliveryType)
         .filter((status) => status !== "CANCELLED" || order.canCancel === true)
     : [];
@@ -169,7 +170,8 @@ export default function VentaDetailPage() {
       : [order.delivery?.branchName, order.delivery?.branchAddress]
           .filter(Boolean)
           .join(" — ");
-  const availableStatuses = [order.status, ...nextStatuses];
+  const availableStatuses = order.status === "COMPLETED" ? [] : [order.status, ...nextStatuses];
+  const saleStatus = saleStatusPresentation(order);
 
   return (
     <main className="space-y-6 pb-12 text-[#4A4A4A]">
@@ -181,9 +183,14 @@ export default function VentaDetailPage() {
       </Link>
       <div className="space-y-4">
         <h1 className="erp-page-title">
-          Detalles del pedido #{order.orderNumber}
+          Detalles de la venta #{order.orderNumber}
         </h1>
         <div className="flex flex-wrap gap-3">
+          {isPos || order.status === "COMPLETED" ? (
+            <span style={saleStatus.colors} className="inline-flex items-center rounded-full px-4 py-2 text-sm font-medium">
+              {saleStatus.label}
+            </span>
+          ) : <>
           <select
             value={selectedStatus}
             aria-label="Estado del pedido"
@@ -214,6 +221,7 @@ export default function VentaDetailPage() {
           >
             {saving ? "Guardando..." : "Guardar cambios"}
           </button>
+          </>}
         </div>
       </div>
       <Modal
@@ -294,15 +302,16 @@ export default function VentaDetailPage() {
           <section className="rounded-xl bg-brand-secondary p-5">
             <h2 className="mb-4 font-semibold">Información de compra</h2>
             <dl className="space-y-3 text-sm">
-              <Info label="ID Pedido" value={order.orderNumber} />
+              <Info label="Referencia" value={order.orderNumber} />
+              <Info label="Canal de venta" value={saleChannelLabel(order)} />
               <Info label="Fecha de compra" value={date(order.createdAt)} />
               <Info
                 label="Método de pago"
-                value={paymentLabel(order.payment?.method)}
+                value={paymentLabel(paymentMethod)}
               />
               <Info
                 label="Método de envío"
-                value={deliveryLabel(order.delivery?.deliveryType)}
+                value={saleDeliveryLabel({ ...order, deliveryType: deliveryType ?? "" })}
               />
               <Info label="Total a pagar" value={money(order.totalAmount)} />
             </dl>
@@ -337,7 +346,7 @@ export default function VentaDetailPage() {
                 <MapPin size={14} /> Entrega
               </p>
               <p className="text-sm leading-6">
-                {address || "Sin dirección registrada"}
+                {isPos ? "No aplica" : address || "Sin dirección registrada"}
               </p>
             </div>
           </section>

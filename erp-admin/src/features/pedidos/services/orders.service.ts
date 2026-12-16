@@ -16,8 +16,8 @@ async function readJson(response: Response): Promise<unknown> {
   return body;
 }
 
-export async function listOrders(params: URLSearchParams): Promise<AdminOrdersResponse> {
-  const response = await fetch(`/api/orders?${params.toString()}`, { cache: "no-store" });
+export async function listOrders(params: URLSearchParams, signal?: AbortSignal): Promise<AdminOrdersResponse> {
+  const response = await fetch(`/api/orders?${params.toString()}`, { cache: "no-store", signal });
   return unwrapApiSuccess<AdminOrdersResponse>(await readJson(response));
 }
 

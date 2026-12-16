@@ -4,6 +4,8 @@ import type { LegalAcceptanceRecord } from "@/components/ui/LegalAcceptanceHisto
 export type OrderStatus = "NEW" | "PENDING" | "ON_ROUTE" | "READY_FOR_PICKUP" | "DELIVERED" | "CANCELLED";
 
 export interface AdminOrderListItem {
+  /** Provisional unified-sales field; integration awaits the backend contract. */
+  channel?: string | null;
   id: string;
   orderNumber: string;
   customerName: string;
@@ -11,7 +13,8 @@ export interface AdminOrderListItem {
   createdAt: string;
   total: string;
   deliveryType: string;
-  status: OrderStatus;
+  deliveryMethod?: string | null;
+  status: OrderStatus | "COMPLETED";
   customerType: "REGISTERED" | "GUEST";
   paymentMethod: string | null;
   paymentStatus: string | null;
