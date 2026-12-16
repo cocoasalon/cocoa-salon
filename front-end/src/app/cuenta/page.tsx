@@ -29,6 +29,7 @@ import { useForm } from "react-hook-form";
 
 import { useCustomerProfile } from "@/hooks/profile/useCustomerProfile";
 import AccountPageHeader from "@/components/account/AccountPageHeader";
+import AccountDeletionSection from "@/components/account/AccountDeletionSection";
 import {
   normalizeProfilePhone,
   updateCustomerProfileSchema,
@@ -380,6 +381,7 @@ export default function CuentaPage() {
             </div>
           </section>
 
+          <AccountDeletionSection />
         </div>
       ) : null}
 
