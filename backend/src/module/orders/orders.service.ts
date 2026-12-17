@@ -15,6 +15,7 @@ import { Repository, In, EntityManager, IsNull, Brackets } from 'typeorm';
 import * as crypto from 'crypto';
 import Decimal from 'decimal.js';
 import { Order } from './entities/order.entity';
+import { Sale } from '../sales/entities/sale.entity';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderStatus } from './enums/order-status.enum';
@@ -437,6 +438,9 @@ export class OrdersService {
         customerType: order.customerId ? 'REGISTERED' : 'GUEST',
         isConfirmedSale: erpProjection.isConfirmedSale,
         erpPaymentState: erpProjection.erpPaymentState,
+        canCancel:
+          order.status !== OrderStatus.DELIVERED &&
+          order.status !== OrderStatus.CANCELLED,
         legalAcceptances,
         buyer: {
           fullName:
@@ -456,6 +460,233 @@ export class OrdersService {
               cardBrand: payment.cardBrand || null,
             }
           : null,
+      },
+    };
+  }
+
+  private normalizePosSaleStatus(rawStatus: string): {
+    status: string;
+    isConfirmedSale: boolean;
+  } {
+    const upper = (rawStatus || '').trim().toUpperCase();
+    if (
+      upper === 'CANCELLED' ||
+      upper === 'VOIDED' ||
+      upper === 'ANULADO'
+    ) {
+      return { status: 'CANCELLED', isConfirmedSale: false };
+    }
+    return { status: 'Entregado', isConfirmedSale: true };
+  }
+
+  async findAllUnifiedSales(query: FindAdminOrdersQueryDto) {
+    const page = query.page || 1;
+    const limit = query.limit || 10;
+    const search = query.search?.trim().toLowerCase() || '';
+    const statusFilter = query.status?.trim().toUpperCase() || '';
+    const deliveryFilter = query.deliveryType?.trim().toUpperCase() || '';
+    const channelFilter = query.channel;
+
+    const unified: Array<{
+      id: string;
+      uniqueKey: string;
+      reference: string;
+      customerName: string;
+      customerEmail: string | null;
+      createdAt: Date;
+      total: string;
+      channel: 'ECOMMERCE' | 'POS';
+      deliveryType: string;
+      status: string;
+      paymentMethod: string | null;
+      isConfirmedSale: boolean;
+    }> = [];
+
+    if (!channelFilter || channelFilter === 'ECOMMERCE') {
+      const orders = await this.orderRepository.find({
+        relations: ['delivery', 'customer', 'guestCustomer'],
+        order: { createdAt: 'DESC' },
+      });
+      const orderIds = orders.map((o) => o.id);
+      const payments =
+        orderIds.length > 0
+          ? await this.orderRepository.manager
+              .getRepository(Payment)
+              .find({ where: { orderId: In(orderIds) } })
+          : [];
+      const paymentByOrder = new Map(payments.map((p) => [p.orderId, p]));
+
+      for (const order of orders) {
+        if ((order.channel as any) === 'POS') continue;
+        const payment = paymentByOrder.get(order.id) || null;
+        const proj = this.resolveErpPaymentProjection(order, payment);
+        const deliveryType =
+          order.delivery?.deliveryType || order.deliveryMethod;
+        unified.push({
+          id: order.id,
+          uniqueKey: `ECOMMERCE:${order.id}`,
+          reference: order.orderNumber,
+          customerName:
+            order.customerName || order.guestCustomer?.name || 'Cliente',
+          customerEmail:
+            order.customerEmail || order.guestCustomer?.email || null,
+          createdAt: order.createdAt,
+          total: Number(order.totalAmount || 0).toFixed(2),
+          channel: 'ECOMMERCE',
+          deliveryType,
+          status: order.status,
+          paymentMethod: payment?.paymentMethod || null,
+          isConfirmedSale: proj.isConfirmedSale,
+        });
+      }
+    }
+
+    if (!channelFilter || channelFilter === 'POS') {
+      const saleRepo = this.orderRepository.manager.getRepository(Sale);
+      const sales = await saleRepo.find({
+        where: { deletedAt: IsNull() },
+        order: { createdAt: 'DESC' },
+      });
+
+      for (const sale of sales) {
+        const normalized = this.normalizePosSaleStatus(sale.status);
+        unified.push({
+          id: sale.id,
+          uniqueKey: `POS:${sale.id}`,
+          reference: sale.saleNumber,
+          customerName: 'Cliente Mostrador POS',
+          customerEmail: null,
+          createdAt: sale.createdAt,
+          total: Number(sale.totalAmount || 0).toFixed(2),
+          channel: 'POS',
+          deliveryType: 'No aplica',
+          status: normalized.status,
+          paymentMethod: sale.paymentMethod || null,
+          isConfirmedSale: normalized.isConfirmedSale,
+        });
+      }
+    }
+
+    // Aplicar todos los filtros ANTES de paginar y calcular summary coherente
+    const filtered = unified.filter((item) => {
+      if (statusFilter) {
+        const itemUpper = item.status.toUpperCase();
+        const matchesDeliveredAlias =
+          (statusFilter === 'DELIVERED' || statusFilter === 'COMPLETED') &&
+          itemUpper === 'ENTREGADO';
+        if (itemUpper !== statusFilter && !matchesDeliveredAlias) {
+          return false;
+        }
+      }
+      if (deliveryFilter) {
+        if (item.deliveryType.toUpperCase() !== deliveryFilter) {
+          return false;
+        }
+      }
+      if (search) {
+        const haystack = [
+          item.reference,
+          item.customerName,
+          item.customerEmail || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(search)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    filtered.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const items = filtered.slice((page - 1) * limit, page * limit);
+
+    const totalAmount = filtered
+      .filter((i) => i.isConfirmedSale)
+      .reduce((sum, i) => sum + Number(i.total || 0), 0)
+      .toFixed(2);
+
+    return {
+      success: true,
+      data: {
+        items,
+        summary: {
+          totalCount: total,
+          totalAmount,
+          ecommerceCount: filtered.filter((i) => i.channel === 'ECOMMERCE')
+            .length,
+          posCount: filtered.filter((i) => i.channel === 'POS').length,
+          deliveredCount: filtered.filter(
+            (i) =>
+              i.status === 'Entregado' || i.status === OrderStatus.DELIVERED,
+          ).length,
+          cancelledCount: filtered.filter(
+            (i) => i.status === OrderStatus.CANCELLED,
+          ).length,
+          pendingCount: filtered.filter(
+            (i) =>
+              i.status === OrderStatus.NEW || i.status === OrderStatus.PENDING,
+          ).length,
+        },
+        meta: {
+          page,
+          limit,
+          total,
+          totalPages,
+        },
+      },
+    };
+  }
+
+  async findOneUnifiedSale(channel: 'ECOMMERCE' | 'POS', id: string) {
+    if (channel === 'POS') {
+      const saleRepo = this.orderRepository.manager.getRepository(Sale);
+      const sale = await saleRepo.findOne({
+        where: { id, deletedAt: IsNull() },
+        relations: ['details', 'payments'],
+      });
+      if (!sale) {
+        throw new NotFoundException({
+          code: 'SALE_NOT_FOUND',
+          message: 'La venta POS solicitada no existe',
+        });
+      }
+      const normalized = this.normalizePosSaleStatus(sale.status);
+      return {
+        success: true,
+        data: {
+          id: sale.id,
+          uniqueKey: `POS:${sale.id}`,
+          reference: sale.saleNumber,
+          channel: 'POS' as const,
+          deliveryType: 'No aplica',
+          status: normalized.status,
+          isConfirmedSale: normalized.isConfirmedSale,
+          paymentMethod: sale.paymentMethod,
+          subtotal: Number(sale.subtotalAmount || 0).toFixed(2),
+          discountTotal: Number(sale.discountAmount || 0).toFixed(2),
+          total: Number(sale.totalAmount || 0).toFixed(2),
+          createdAt: sale.createdAt,
+          details: sale.details || [],
+          payments: sale.payments || [],
+        },
+      };
+    }
+
+    const ecom = await this.findOneForAdmin(id);
+    return {
+      ...ecom,
+      data: {
+        ...ecom.data,
+        channel: 'ECOMMERCE' as const,
+        uniqueKey: `ECOMMERCE:${ecom.data.id}`,
+        reference: ecom.data.orderNumber,
       },
     };
   }

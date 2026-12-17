@@ -333,6 +333,14 @@ export class CustomerOrderDetailResponseDto {
 
   @ApiProperty({
     description:
+      'Indica si el cliente puede cancelar la orden en su estado actual (NEW o PENDING)',
+    example: true,
+  })
+  @Expose()
+  canCancel!: boolean;
+
+  @ApiProperty({
+    description:
       'Cronología de hitos públicos de la orden (sin notas internas ni identificadores de auditoría del ERP)',
     type: [CustomerOrderStatusMilestoneDto],
   })

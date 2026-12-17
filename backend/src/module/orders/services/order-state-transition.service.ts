@@ -242,6 +242,16 @@ export class OrderStateTransitionService {
       return { order, oldStatus, isNoOp: true };
     }
 
+    if (newStatus === OrderStatus.CANCELLED && (!notes || !notes.trim())) {
+      throw new BadRequestException({
+        success: false,
+        error: {
+          code: 'CANCELLATION_REASON_REQUIRED',
+          message: 'El motivo de cancelación (notes) es obligatorio.',
+        },
+      });
+    }
+
     this.validateCustomerOwnership(actorRole, actorId, order.customerId);
     const orderBranchId = order.delivery?.branchId || null;
     this.validateBranchScope(actorRole, actorBranchId, orderBranchId);
@@ -381,28 +391,29 @@ export class OrderStateTransitionService {
         tx,
         actor,
         notes,
+        correlationId,
       );
-    }
+    } else {
+      if (
+        transitionRule.sideEffects.includes(
+          OrderSideEffect.RELEASE_STOCK_RESERVATIONS,
+        ) &&
+        this.inventoryCoordinator
+      ) {
+        await this.inventoryCoordinator.releaseOrderReservations(order.id, tx);
+      }
 
-    if (
-      transitionRule.sideEffects.includes(
-        OrderSideEffect.RELEASE_STOCK_RESERVATIONS,
-      ) &&
-      this.inventoryCoordinator
-    ) {
-      await this.inventoryCoordinator.releaseOrderReservations(order.id, tx);
-    }
-
-    if (
-      transitionRule.sideEffects.includes(
-        OrderSideEffect.CANCEL_PENDING_PAYMENT,
-      )
-    ) {
-      await tx.update(
-        Payment,
-        { orderId: order.id, status: PaymentStatus.PENDING },
-        { status: PaymentStatus.CANCELLED },
-      );
+      if (
+        transitionRule.sideEffects.includes(
+          OrderSideEffect.CANCEL_PENDING_PAYMENT,
+        )
+      ) {
+        await tx.update(
+          Payment,
+          { orderId: order.id, status: PaymentStatus.PENDING },
+          { status: PaymentStatus.CANCELLED },
+        );
+      }
     }
 
     order.status = newStatus;
@@ -433,17 +444,19 @@ export class OrderStateTransitionService {
     }
     const auditReason = evidenceParts.join(' | ');
 
-    const historyEntry = tx.create(OrderStatusHistory, {
-      order,
-      statusBefore: oldStatus,
-      statusAfter: newStatus,
-      changedById: actorId,
-      notes: maskSensitiveText(auditReason),
-      correlationId,
-    });
+    if (newStatus !== OrderStatus.CANCELLED) {
+      const historyEntry = tx.create(OrderStatusHistory, {
+        order,
+        statusBefore: oldStatus,
+        statusAfter: newStatus,
+        changedById: actorId,
+        notes: maskSensitiveText(auditReason),
+        correlationId,
+      });
 
-    await tx.save(Order, order);
-    await tx.save(OrderStatusHistory, historyEntry);
+      await tx.save(Order, order);
+      await tx.save(OrderStatusHistory, historyEntry);
+    }
 
     if (this.outboxService) {
       await this.outboxService.enqueue(tx, {

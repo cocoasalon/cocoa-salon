@@ -314,20 +314,20 @@ export class ProductsService {
           },
         );
 
-        // RN-P-002: Verificar que no exista otro producto activo asociado al mismo inventory_id
-        const existingActiveProduct = await queryRunner.manager
+        // RN-P-002 (FE-04): Verificar que no exista ningún producto (activo o inactivo)
+        // asociado al mismo inventory_id mientras no haya sido eliminado/desvinculado
+        const existingLinkedProduct = await queryRunner.manager
           .createQueryBuilder(Product, 'product')
           .where('product.inventory_id = :inventoryId', { inventoryId })
-          .andWhere('product.status != :discontinued', {
-            discontinued: ProductStatus.DISCONTINUED,
-          })
           .andWhere('product.deleted_at IS NULL')
           .getOne();
 
-        if (existingActiveProduct) {
-          throw new ConflictException(
-            'El inventario seleccionado ya se encuentra asociado a un producto activo',
-          );
+        if (existingLinkedProduct) {
+          throw new ConflictException({
+            code: 'INVENTORY_ALREADY_PUBLISHED',
+            message:
+              'El inventario seleccionado ya se encuentra asociado a una publicación (activa o inactiva).',
+          });
         }
 
         // Si finalVariantConfigs está vacío, autogeneramos para todos los detalles del inventario
@@ -445,6 +445,14 @@ export class ProductsService {
     } catch (error: any) {
       if (queryRunner.isTransactionActive) {
         await queryRunner.rollbackTransaction();
+      }
+      const pgCode = error?.code ?? error?.driverError?.code;
+      if (pgCode === '23505') {
+        throw new ConflictException({
+          code: 'INVENTORY_ALREADY_PUBLISHED',
+          message:
+            'El inventario seleccionado ya se encuentra asociado a una publicación.',
+        });
       }
       this.logger.error(
         `Error en transacción T7-1 al crear producto: ${error.message}`,

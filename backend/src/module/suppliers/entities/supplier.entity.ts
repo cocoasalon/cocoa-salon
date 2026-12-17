@@ -33,8 +33,30 @@ export class Supplier {
   @Column({ type: 'varchar', length: 150, nullable: true })
   email?: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
   address?: string | null;
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  nrc?: string | null;
+
+  @Column({
+    name: 'taxpayer_type',
+    type: 'varchar',
+    length: 60,
+    nullable: true,
+  })
+  taxpayerType?: string | null;
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  nit?: string | null;
+
+  @Column({
+    name: 'economic_activity',
+    type: 'varchar',
+    length: 150,
+    nullable: true,
+  })
+  economicActivity?: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;

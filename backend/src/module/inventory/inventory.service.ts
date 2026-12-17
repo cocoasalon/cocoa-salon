@@ -10,7 +10,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, EntityManager, In } from 'typeorm';
+import { Repository, DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { isUUID } from 'class-validator';
 import { Inventory } from './entities/inventory.entity';
 import { InventoryDetail } from './entities/inventory-detail.entity';
@@ -182,6 +182,27 @@ export class InventoryService {
         await this.inventoryRepo.findAllPaginated(query);
       const totalPages = Math.ceil(total / limit);
 
+      const inventoryIds = inventories.map((inv) => inv.id);
+      const linkedInventoryIds = new Set<string>();
+      if (
+        inventoryIds.length > 0 &&
+        this.productRepo &&
+        typeof this.productRepo.find === 'function'
+      ) {
+        const linkedProducts = await this.productRepo.find({
+          where: {
+            inventoryId: In(inventoryIds),
+            deletedAt: IsNull(),
+          },
+          select: ['id', 'inventoryId'],
+        });
+        for (const p of linkedProducts || []) {
+          if (p.inventoryId) {
+            linkedInventoryIds.add(p.inventoryId);
+          }
+        }
+      }
+
       const data = inventories.map((inv) => ({
         id: inv.id,
         productName: inv.productName,
@@ -191,6 +212,7 @@ export class InventoryService {
         totalStock: inv.totalStock ?? 0,
         totalVariants: inv.totalVariants ?? 0,
         totalInventoryCost: inv.totalInventoryCost ?? 0,
+        canPublish: !linkedInventoryIds.has(inv.id),
         createdAt: inv.createdAt ? inv.createdAt.toISOString() : null,
         category: inv.category
           ? {
@@ -234,6 +256,15 @@ export class InventoryService {
         .toFixed(2),
     );
 
+    let hasLinkedProduct = false;
+    if (this.productRepo && typeof this.productRepo.findOne === 'function') {
+      const linkedProduct = await this.productRepo.findOne({
+        where: { inventoryId: inventory.id, deletedAt: IsNull() },
+        select: ['id', 'inventoryId'],
+      });
+      hasLinkedProduct = Boolean(linkedProduct);
+    }
+
     const mappedInventory = {
       id: inventory.id,
       productName: inventory.productName,
@@ -243,6 +274,7 @@ export class InventoryService {
       totalStock,
       totalVariants,
       totalInventoryCost,
+      canPublish: !hasLinkedProduct,
       createdAt: inventory.createdAt ? inventory.createdAt.toISOString() : null,
       category: inventory.category
         ? {

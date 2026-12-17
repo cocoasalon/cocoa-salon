@@ -12,8 +12,10 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository, EntityManager } from 'typeorm';
+import { IsNull, In, Repository, EntityManager } from 'typeorm';
 import { Response } from 'express';
+import { Order } from '../orders/entities/order.entity';
+import { OrderStatus } from '../orders/enums/order-status.enum';
 import { Customer } from './entities/customer.entity';
 import { CustomerAddress } from './entities/customer-address.entity';
 import { EcommerceAuthSession } from './entities/ecommerce-auth-session.entity';
@@ -1267,5 +1269,125 @@ export class CustomersService {
     await this.customerRepository.restore(customerId);
     customer.isActive = true;
     return await this.customerRepository.save(customer);
+  }
+
+  async getPendingOrdersForDeletion(customerId: string): Promise<{
+    pendingOrdersCount: number;
+    hasPendingOrders: boolean;
+    pendingOrders: Array<{
+      id: string;
+      orderNumber: string;
+      status: OrderStatus;
+      totalAmount: string;
+      createdAt: Date;
+    }>;
+  }> {
+    const orderRepo = this.customerRepository.manager.getRepository(Order);
+    const pendingOrders = await orderRepo.find({
+      where: {
+        customerId,
+        status: In([
+          OrderStatus.NEW,
+          OrderStatus.PENDING,
+          OrderStatus.READY_FOR_PICKUP,
+          OrderStatus.ON_ROUTE,
+        ]),
+      },
+      order: { createdAt: 'DESC' },
+      select: ['id', 'orderNumber', 'status', 'totalAmount', 'createdAt'],
+    });
+
+    return {
+      pendingOrdersCount: pendingOrders.length,
+      hasPendingOrders: pendingOrders.length > 0,
+      pendingOrders: pendingOrders.map((o) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        status: o.status,
+        totalAmount: o.totalAmount,
+        createdAt: o.createdAt,
+      })),
+    };
+  }
+
+  /**
+   * FE-06: Baja propia del cliente autenticado con reautenticación,
+   * revocación inmediata de sesiones, advertencia de pedidos en curso
+   * y anonimización de PII para permitir nuevo registro limpio sin mezclar historiales.
+   */
+  async deleteOwnAccount(
+    customerId: string,
+    dto: {
+      password: string;
+      reason?: string;
+      confirmWithPendingOrders?: boolean;
+    },
+    res?: Response,
+  ): Promise<{
+    success: boolean;
+    message: string;
+    deletedFavoritesCount: number;
+    pendingOrdersCount: number;
+    pendingOrders: Array<{
+      id: string;
+      orderNumber: string;
+      status: OrderStatus;
+      totalAmount: string;
+      createdAt: Date;
+    }>;
+    reRegistrationAllowed: true;
+  }> {
+    const customer = await this.customerRepository.findOne({
+      where: { id: customerId, deletedAt: IsNull() },
+    });
+
+    if (!customer || !customer.isActive) {
+      throw new NotFoundException({
+        code: 'CUSTOMER_NOT_FOUND',
+        message: 'La cuenta de cliente no existe o ya fue dada de baja',
+      });
+    }
+
+    const passwordValid = await this.hashService.comparePassword(
+      dto.password,
+      customer.passwordHash,
+    );
+    if (!passwordValid) {
+      throw new UnauthorizedException({
+        code: 'INVALID_CURRENT_PASSWORD',
+        message: 'La contraseña actual es incorrecta',
+      });
+    }
+
+    const pendingSummary = await this.getPendingOrdersForDeletion(customerId);
+    const deleteResult = await this.deleteCustomer(customerId);
+
+    // Anonimizar PII en la fila dada de baja para liberar email/DUI ante un nuevo registro
+    // sin mezclar historiales previos ni romper FK de órdenes históricas/en curso.
+    const compactId = customer.id.replace(/-/g, '');
+    await this.customerRepository.update(
+      { id: customerId },
+      {
+        email: `deleted+${customer.id}@anonymized.local`,
+        dui: `DEL-${compactId.slice(0, 15)}`,
+        fullName: 'Cuenta Eliminada',
+        phone: '+50300000000',
+        passwordHash: '[DELETED]',
+        credentialVersion: (customer.credentialVersion ?? 0) + 1,
+      },
+    );
+
+    if (res && typeof res.clearCookie === 'function') {
+      res.clearCookie(REFRESH_TOKEN_COOKIE_NAME, {
+        path: REFRESH_TOKEN_COOKIE_PATH,
+      });
+    }
+
+    return {
+      ...deleteResult,
+      pendingOrdersCount: pendingSummary.pendingOrdersCount,
+      pendingOrders: pendingSummary.pendingOrders,
+      reRegistrationAllowed: true,
+    };
   }
 }

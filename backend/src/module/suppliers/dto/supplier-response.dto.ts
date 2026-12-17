@@ -37,11 +37,39 @@ export class SupplierResponseDto {
   email?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Dirección física del proveedor',
+    description: 'Dirección física del proveedor (máximo 100 caracteres)',
     example: 'Calle Principal #123, San Salvador',
     nullable: true,
   })
   address?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'NRC del proveedor',
+    example: '123456-7',
+    nullable: true,
+  })
+  nrc?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Tipo de contribuyente',
+    example: 'MEDIANO_CONTRIBUYENTE',
+    nullable: true,
+  })
+  taxpayerType?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'NIT del proveedor',
+    example: '0614-123456-101-2',
+    nullable: true,
+  })
+  nit?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Actividad económica del proveedor',
+    example: 'Venta al por mayor de productos cosméticos',
+    nullable: true,
+  })
+  economicActivity?: string | null;
 
   @ApiProperty({
     description: 'Fecha de creación del registro',
@@ -63,6 +91,10 @@ export class SupplierResponseDto {
       phone: entity.phone ?? null,
       email: entity.email ?? null,
       address: entity.address ?? null,
+      nrc: entity.nrc ?? null,
+      taxpayerType: entity.taxpayerType ?? null,
+      nit: entity.nit ?? null,
+      economicActivity: entity.economicActivity ?? null,
       createdAt: entity.createdAt,
       updatedAt: entity.updatedAt,
     };
