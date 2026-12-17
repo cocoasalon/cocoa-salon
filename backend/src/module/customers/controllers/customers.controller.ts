@@ -11,7 +11,9 @@ import {
   BadRequestException,
   HttpCode,
   HttpStatus,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -36,6 +38,7 @@ import {
   DeleteCustomerAddressResponseDto,
 } from '../dto/customer-address-response.dto';
 import { UpdateCustomerProfileDto } from '../dto/update-customer-profile.dto';
+import { DeleteCustomerAccountDto } from '../dto/delete-customer-account.dto';
 import { CurrentCustomer } from '../decorators/current-customer.decorator';
 import type { CurrentCustomerPayload } from '../decorators/current-customer.decorator';
 
@@ -567,6 +570,65 @@ export class CustomersController {
       success: true,
       message: 'Dirección predeterminada actualizada correctamente.',
       data: CustomerAddressResponseDto.fromEntity(address),
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Consultar pedidos pendientes antes de eliminar cuenta (FE-06)',
+    description:
+      'Retorna el conteo y resumen de pedidos en curso del cliente autenticado para mostrar advertencia previa a confirmar la baja de cuenta.',
+  })
+  @ApiOkResponse({
+    description: 'Resumen de pedidos pendientes del cliente',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Token de autenticación inválido o expirado',
+  })
+  @ApiBearerAuth()
+  @UseGuards(CustomerJwtAuthGuard)
+  @Get('me/pending-orders')
+  async getMyPendingOrders(@CurrentCustomer() customer: CurrentCustomerPayload) {
+    const summary = await this.customersService.getPendingOrdersForDeletion(
+      customer.id,
+    );
+    return {
+      success: true,
+      data: summary,
+    };
+  }
+
+  @ApiOperation({
+    summary: 'Eliminar propia cuenta de cliente autenticado (FE-06)',
+    description:
+      'Ejecuta baja lógica con reautenticación obligatoria por contraseña, revocación inmediata de sesiones/refresh tokens, anonimización de PII para permitir nuevo registro limpio y preservación íntegra de pedidos previos y en curso.',
+  })
+  @ApiBody({ type: DeleteCustomerAccountDto })
+  @ApiOkResponse({
+    description: 'Cuenta eliminada y sesiones revocadas correctamente',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Contraseña actual incorrecta o token inválido (INVALID_CURRENT_PASSWORD)',
+  })
+  @ApiNotFoundResponse({
+    description: 'Cuenta no encontrada o ya eliminada (CUSTOMER_NOT_FOUND)',
+  })
+  @ApiBearerAuth()
+  @UseGuards(CustomerJwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Delete('me')
+  async deleteOwnAccount(
+    @CurrentCustomer() customer: CurrentCustomerPayload,
+    @Body() dto: DeleteCustomerAccountDto,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const result = await this.customersService.deleteOwnAccount(
+      customer.id,
+      dto,
+      res,
+    );
+    return {
+      success: true,
+      data: result,
     };
   }
 }

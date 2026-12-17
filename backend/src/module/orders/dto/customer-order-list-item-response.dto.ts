@@ -127,6 +127,14 @@ export class CustomerOrderListItemResponseDto {
 
   @ApiProperty({
     description:
+      'Indica si el cliente puede cancelar la orden en su estado actual (NEW o PENDING)',
+    example: true,
+  })
+  @Expose()
+  canCancel!: boolean;
+
+  @ApiProperty({
+    description:
       'Resumen compacto de artículos para renderizado de tarjetas en Frontend',
     type: [OrderItemSummaryDto],
   })

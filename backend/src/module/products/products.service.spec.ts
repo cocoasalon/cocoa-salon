@@ -352,14 +352,16 @@ describe('ProductsService', () => {
       expect(queryRunnerMock.rollbackTransaction).toHaveBeenCalled();
     });
 
-    it('debe lanzar ConflictException si el inventario ya está asociado a otro producto activo', async () => {
+    it('debe lanzar ConflictException si el inventario ya está asociado a otra publicación (activa o inactiva)', async () => {
       queryRunnerMock.manager.findOne.mockResolvedValueOnce(mockInventory);
       managerQueryBuilderMock.getOne.mockResolvedValue({ id: 'otro-prod-id' });
 
       await expect(service.create(validDto)).rejects.toThrow(
-        new ConflictException(
-          'El inventario seleccionado ya se encuentra asociado a un producto activo',
-        ),
+        new ConflictException({
+          code: 'INVENTORY_ALREADY_PUBLISHED',
+          message:
+            'El inventario seleccionado ya se encuentra asociado a una publicación (activa o inactiva).',
+        }),
       );
       expect(queryRunnerMock.rollbackTransaction).toHaveBeenCalled();
     });

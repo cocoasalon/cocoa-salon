@@ -49,6 +49,33 @@ export class AdminOrdersController {
     return this.ordersService.findAllForAdmin(query);
   }
 
+  @Get('unified-sales')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('orders:read')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Consulta unificada de ventas Ecommerce + POS (FE-08)',
+    description:
+      'Lista ventas de E-commerce y POS aplicando channel, deliveryType, search y status antes de paginar, normalizando POS completadas como Entregado y entrega No aplica.',
+  })
+  findAllUnifiedSales(@Query() query: FindAdminOrdersQueryDto) {
+    return this.ordersService.findAllUnifiedSales(query);
+  }
+
+  @Get('unified-sales/:channel/:id')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('orders:read')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Detalle unificado de venta Ecommerce o POS (FE-08)',
+  })
+  findOneUnifiedSale(
+    @Param('channel') channel: 'ECOMMERCE' | 'POS',
+    @Param('id') id: string,
+  ) {
+    return this.ordersService.findOneUnifiedSale(channel, id);
+  }
+
   @Get('outbox/failed')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('orders:read')
