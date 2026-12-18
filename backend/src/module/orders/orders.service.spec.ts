@@ -433,9 +433,13 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
       });
 
       try {
-        await service.updateStatus('order-123', {
-          status: OrderStatus.READY_FOR_PICKUP,
-        });
+        await service.updateStatus(
+          'order-123',
+          {
+            status: OrderStatus.READY_FOR_PICKUP,
+          },
+          { id: 'admin-1', roles: ['ADMIN'] },
+        );
         fail('Debería haber lanzado BadRequestException');
       } catch (error: any) {
         expect(error).toBeInstanceOf(BadRequestException);
@@ -459,9 +463,13 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
       });
 
       try {
-        await service.updateStatus('order-456', {
-          status: OrderStatus.ON_ROUTE,
-        });
+        await service.updateStatus(
+          'order-456',
+          {
+            status: OrderStatus.ON_ROUTE,
+          },
+          { id: 'admin-1', roles: ['ADMIN'] },
+        );
         fail('Debería haber lanzado BadRequestException');
       } catch (error: any) {
         expect(error).toBeInstanceOf(BadRequestException);
@@ -493,9 +501,13 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
           },
         );
 
-        const result = await service.updateStatusByOrderNumber('A7K29P4Q', {
-          status: OrderStatus.PENDING,
-        });
+        const result = await service.updateStatusByOrderNumber(
+          'A7K29P4Q',
+          {
+            status: OrderStatus.PENDING,
+          },
+          { id: 'admin-1', roles: ['ADMIN'] },
+        );
 
         expect(result.status).toBe(OrderStatus.PENDING);
         expect(fakeSave).not.toHaveBeenCalled();
@@ -553,7 +565,7 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         const result = await service.updateStatusByOrderNumber(
           'A7K29P4Q',
           { status: OrderStatus.ON_ROUTE },
-          'admin-user-id',
+          { id: 'admin-user-id', roles: ['ADMIN'] },
         );
 
         expect(result.status).toBe(OrderStatus.ON_ROUTE);
@@ -589,9 +601,13 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         );
 
         try {
-          const result = await service.updateStatusByOrderNumber('RB123456', {
-            status: OrderStatus.ON_ROUTE,
-          });
+          const result = await service.updateStatusByOrderNumber(
+            'RB123456',
+            {
+              status: OrderStatus.ON_ROUTE,
+            },
+            { id: 'admin-1', roles: ['ADMIN'] },
+          );
           if ((result as any).domainEvent) {
             eventEmittedOrReturned = true;
           }
@@ -635,12 +651,20 @@ describe('OrdersService - Orquestación Atómica de Checkout e Idempotencia Rigu
         });
 
         const [res1, res2] = await Promise.all([
-          service.updateStatusByOrderNumber('CONC1234', {
-            status: OrderStatus.ON_ROUTE,
-          }),
-          service.updateStatusByOrderNumber('CONC1234', {
-            status: OrderStatus.ON_ROUTE,
-          }),
+          service.updateStatusByOrderNumber(
+            'CONC1234',
+            {
+              status: OrderStatus.ON_ROUTE,
+            },
+            { id: 'admin-1', roles: ['ADMIN'] },
+          ),
+          service.updateStatusByOrderNumber(
+            'CONC1234',
+            {
+              status: OrderStatus.ON_ROUTE,
+            },
+            { id: 'admin-1', roles: ['ADMIN'] },
+          ),
         ]);
 
         const eventsGenerated = [res1.domainEvent, res2.domainEvent].filter(

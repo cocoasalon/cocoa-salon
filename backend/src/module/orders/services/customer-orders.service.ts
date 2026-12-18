@@ -19,6 +19,7 @@ import { CustomerOrdersQueryDto } from '../dto/customer-orders-query.dto';
 import { ProductStatus } from '../../products/enums/product-status.enum';
 import { DeliveryMethod } from '../enums/delivery-method.enum';
 import { OrderStatus } from '../enums/order-status.enum';
+import { evaluateCanCancel } from '../utils/order-cancellation-eligibility.util';
 
 @Injectable()
 export class CustomerOrdersService {
@@ -167,8 +168,11 @@ export class CustomerOrdersService {
           'HOME_DELIVERY',
         total: Number(o.totalAmount || 0).toFixed(2),
         itemsCount,
-        canCancel:
-          o.status === OrderStatus.NEW || o.status === OrderStatus.PENDING,
+        canCancel: evaluateCanCancel({
+          order: o,
+          actor: { id: customerId, type: 'CUSTOMER' },
+          payment: o.payment,
+        }),
         items: itemsSummary,
       };
       return plainToInstance(CustomerOrderListItemResponseDto, rawMapped, {
@@ -356,9 +360,11 @@ export class CustomerOrdersService {
       ).toFixed(2),
       total: Number(order.totalAmount || 0).toFixed(2),
       itemsCount,
-      canCancel:
-        order.status === OrderStatus.NEW ||
-        order.status === OrderStatus.PENDING,
+      canCancel: evaluateCanCancel({
+        order,
+        actor: { id: customerId, type: 'CUSTOMER' },
+        payment: order.payment,
+      }),
       delivery: mappedDelivery,
       items: mappedItems,
       timeline: mappedTimeline,

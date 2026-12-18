@@ -584,10 +584,10 @@ describe('OrdersService', () => {
       );
 
       expect(order.status).toBe(OrderStatus.CANCELLED);
-      expect(payment.status).toBe(PaymentStatus.REFUNDED);
+      expect(payment.status).toBe(PaymentStatus.REFUND_PENDING);
       expect(result.restoredItemsCount).toBe(1);
-      expect(result.financialStatus).toBe(PaymentStatus.REFUNDED);
-      expect(payment.refundReference).toBeDefined();
+      expect(result.financialStatus).toBe(PaymentStatus.REFUND_PENDING);
+      expect(payment.refundReference).toBeNull();
     });
 
     it('Momento 3: Cancelar despues de entregar debe ser terminantemente rechazado con BadRequestException', async () => {

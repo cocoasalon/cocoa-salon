@@ -53,7 +53,7 @@ export class OrderStateTransitionService {
 
   public resolveActorRole(actor: any): OrderActorRole {
     if (!actor || typeof actor === 'string') {
-      return 'ADMIN';
+      return 'OTHER';
     }
 
     if (actor.type === 'CUSTOMER') {
@@ -71,8 +71,13 @@ export class OrderStateTransitionService {
     if (actor.rol && typeof actor.rol === 'string') {
       roles.push(actor.rol);
     }
+    if (actor.role) {
+      roles.push(
+        typeof actor.role === 'string' ? actor.role : actor.role?.name || '',
+      );
+    }
 
-    const normalizedRoles = roles.map((r) => r.toUpperCase());
+    const normalizedRoles = roles.map((r) => r.trim().toUpperCase()).filter(Boolean);
 
     if (normalizedRoles.some((r) => r === 'CLIENTE' || r === 'CUSTOMER')) {
       return 'CLIENTE';
@@ -81,9 +86,7 @@ export class OrderStateTransitionService {
     if (
       normalizedRoles.some(
         (r) => r === 'ADMIN' || r === 'SUPERADMIN' || r === 'ADMINISTRADOR',
-      ) ||
-      (Array.isArray(actor.permissions) &&
-        actor.permissions.includes('orders:update'))
+      )
     ) {
       return 'ADMIN';
     }
@@ -238,6 +241,30 @@ export class OrderStateTransitionService {
     const actorBranchId = actor?.branchId || actor?.assignedBranchId || null;
     const oldStatus = order.status;
 
+    // 1. Validar propiedad, sucursal y permisos sobre el estado objetivo ANTES del retorno idempotente
+    this.validateCustomerOwnership(actorRole, actorId, order.customerId);
+    const orderBranchId = order.delivery?.branchId || null;
+    this.validateBranchScope(actorRole, actorBranchId, orderBranchId);
+    if (actorRole === 'OTHER') {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (actorRole === 'CLIENTE' && newStatus !== OrderStatus.CANCELLED) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (actorRole === 'CAJERO' && newStatus !== OrderStatus.DELIVERED) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (
+      actorRole === 'BODEGA' &&
+      ![
+        OrderStatus.PENDING,
+        OrderStatus.READY_FOR_PICKUP,
+        OrderStatus.ON_ROUTE,
+      ].includes(newStatus)
+    ) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+
     if (oldStatus === newStatus) {
       return { order, oldStatus, isNoOp: true };
     }
@@ -251,10 +278,6 @@ export class OrderStateTransitionService {
         },
       });
     }
-
-    this.validateCustomerOwnership(actorRole, actorId, order.customerId);
-    const orderBranchId = order.delivery?.branchId || null;
-    this.validateBranchScope(actorRole, actorBranchId, orderBranchId);
 
     const transitionRule = this.getStateMachine().validateTransition(
       oldStatus,

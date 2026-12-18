@@ -1,6 +1,7 @@
 import {
   IsEmail,
   IsIn,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
@@ -20,6 +21,8 @@ export const SUPPLIER_TAXPAYER_TYPES = [
 
 export type SupplierTaxpayerType = (typeof SUPPLIER_TAXPAYER_TYPES)[number];
 
+export const SUPPLIER_NAME_REGEX = /^[A-Za-zÁÉÍÓÚáéíóúÜüÑñ\s]+$/;
+
 export function normalizeNullableTrimmed(value: unknown): unknown {
   if (value === null) return null;
   if (typeof value === 'string') {
@@ -30,10 +33,9 @@ export function normalizeNullableTrimmed(value: unknown): unknown {
 }
 
 export function normalizeSalvadoranSupplierPhone(value: unknown): unknown {
-  if (value === null) return null;
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
-  if (trimmed === '') return null;
+  if (trimmed === '') return '';
   const digits = trimmed.replace(/[^\d+]/g, '');
   if (/^\d{8}$/.test(digits)) {
     return `+503${digits}`;
@@ -46,76 +48,89 @@ export function normalizeSalvadoranSupplierPhone(value: unknown): unknown {
 
 export class CreateSupplierDto {
   @ApiProperty({
-    description: 'Nombre o razón social del proveedor (mínimo 2 caracteres)',
+    description:
+      'Nombre o razón social del proveedor (solo letras, espacios, tildes y ñ/Ñ, mínimo 2 caracteres)',
     example: 'Distribuidora San Salvador',
     minLength: 2,
     maxLength: 150,
   })
-  @IsString()
-  @MinLength(2)
-  @MaxLength(150)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
+  @IsString()
+  @IsNotEmpty({ message: 'El nombre del proveedor es obligatorio' })
+  @MinLength(2)
+  @MaxLength(150)
+  @Matches(SUPPLIER_NAME_REGEX, {
+    message:
+      'El nombre del proveedor solo debe contener letras, espacios, tildes y ñ/Ñ',
+  })
   name!: string;
 
-  @ApiPropertyOptional({
-    description: 'Nombre de la persona de contacto',
-    example: 'Juan Pérez',
-    maxLength: 150,
-    nullable: true,
-  })
-  @IsOptional()
-  @Transform(({ value }) => normalizeNullableTrimmed(value))
-  @ValidateIf((_o, v) => v !== null && v !== undefined)
-  @IsString()
-  @MaxLength(150)
-  contactName?: string | null;
-
-  @ApiPropertyOptional({
+  @ApiProperty({
     description:
-      'Teléfono de contacto de El Salvador: 8 dígitos con o sin prefijo +503 (ej. 75943334 o +50375943334)',
-    example: '+50375943334',
-    nullable: true,
+      'Nombre de la persona de contacto (obligatorio, letras, espacios, tildes y ñ/Ñ)',
+    example: 'Juan Pérez',
+    minLength: 2,
+    maxLength: 150,
   })
-  @IsOptional()
-  @Transform(({ value }) => normalizeSalvadoranSupplierPhone(value))
-  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
+  @IsNotEmpty({ message: 'El nombre de contacto es obligatorio' })
+  @MinLength(2)
+  @MaxLength(150)
+  @Matches(SUPPLIER_NAME_REGEX, {
+    message:
+      'El nombre de contacto solo debe contener letras, espacios, tildes y ñ/Ñ',
+  })
+  contactName!: string;
+
+  @ApiProperty({
+    description:
+      'Teléfono de contacto de El Salvador obligatorio: 8 dígitos con o sin prefijo +503 (ej. 75943334 o +50375943334)',
+    example: '+50375943334',
+  })
+  @Transform(({ value }) => normalizeSalvadoranSupplierPhone(value))
+  @IsString()
+  @IsNotEmpty({ message: 'El teléfono del proveedor es obligatorio' })
   @Matches(/^\+503\d{8}$/, {
     message:
       'El teléfono debe tener 8 dígitos válidos de El Salvador (con o sin prefijo +503)',
   })
-  phone?: string | null;
+  phone!: string;
 
-  @ApiPropertyOptional({
-    description: 'Correo electrónico de contacto',
+  @ApiProperty({
+    description: 'Correo electrónico de contacto obligatorio (máximo 150 caracteres)',
     example: 'contacto@sansalvador.sv',
-    nullable: true,
+    maxLength: 150,
   })
-  @IsOptional()
-  @Transform(({ value }) => {
-    const clean = normalizeNullableTrimmed(value);
-    return typeof clean === 'string' ? clean.toLowerCase() : clean;
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsString()
+  @IsNotEmpty({ message: 'El correo electrónico es obligatorio' })
+  @MaxLength(150, {
+    message: 'El correo electrónico no debe exceder 150 caracteres',
   })
-  @ValidateIf((_o, v) => v !== null && v !== undefined)
-  @IsEmail()
-  email?: string | null;
+  @IsEmail({}, { message: 'El correo electrónico no tiene un formato válido' })
+  email!: string;
 
-  @ApiPropertyOptional({
-    description: 'Dirección física del proveedor (máximo 100 caracteres)',
+  @ApiProperty({
+    description: 'Dirección física del proveedor obligatoria (máximo 100 caracteres)',
     example: 'Calle Principal #123, San Salvador',
     maxLength: 100,
-    nullable: true,
   })
-  @IsOptional()
-  @Transform(({ value }) => normalizeNullableTrimmed(value))
-  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
+  @IsNotEmpty({ message: 'La dirección del proveedor es obligatoria' })
   @MaxLength(100, {
     message: 'La dirección no debe exceder 100 caracteres',
   })
-  address?: string | null;
+  address!: string;
 
   @ApiPropertyOptional({
     description: 'Número de Registro de Contribuyente (NRC), opcional',

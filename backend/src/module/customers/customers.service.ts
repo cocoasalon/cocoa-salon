@@ -1360,20 +1360,38 @@ export class CustomersService {
     }
 
     const pendingSummary = await this.getPendingOrdersForDeletion(customerId);
-    const deleteResult = await this.deleteCustomer(customerId);
-
-    // Anonimizar PII en la fila dada de baja para liberar email/DUI ante un nuevo registro
-    // sin mezclar historiales previos ni romper FK de órdenes históricas/en curso.
     const compactId = customer.id.replace(/-/g, '');
-    await this.customerRepository.update(
-      { id: customerId },
-      {
-        email: `deleted+${customer.id}@anonymized.local`,
-        dui: `DEL-${compactId.slice(0, 15)}`,
-        fullName: 'Cuenta Eliminada',
-        phone: '+50300000000',
-        passwordHash: '[DELETED]',
-        credentialVersion: (customer.credentialVersion ?? 0) + 1,
+
+    const deleteResult = await this.customerRepository.manager.transaction(
+      async (tx) => {
+        await tx.softDelete(Customer, customerId);
+        await tx.delete(EcommerceAuthSession, { customerId });
+
+        const favResult = this.favoritesService
+          ? await this.favoritesService.handleCustomerDeletion(customerId)
+          : { deletedFavoritesCount: 0 };
+
+        // Anonimizar PII en la fila dada de baja dentro de la misma transacción
+        // para liberar email/DUI ante un nuevo registro sin mezclar historiales.
+        await tx.update(
+          Customer,
+          { id: customerId },
+          {
+            isActive: false,
+            email: `deleted+${customer.id}@anonymized.local`,
+            dui: `DEL-${compactId.slice(0, 15)}`,
+            fullName: 'Cuenta Eliminada',
+            phone: '+50300000000',
+            passwordHash: '[DELETED]',
+            credentialVersion: (customer.credentialVersion ?? 0) + 1,
+          },
+        );
+
+        return {
+          success: true,
+          message: 'Cuenta de cliente eliminada correctamente',
+          deletedFavoritesCount: favResult.deletedFavoritesCount,
+        };
       },
     );
 

@@ -9,6 +9,7 @@ import {
 import { Subscription } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
 import {
   CuboOrderDomainEventPayload,
   OrderEventsPublisherService,
@@ -16,6 +17,7 @@ import {
 import { CustomerNotificationsService } from '../../notifications/services/customer-notifications.service';
 import { OrderStatusChangedEvent } from '../events/order-status-changed.event';
 import { OrderStatus } from '../enums/order-status.enum';
+import { Order } from '../entities/order.entity';
 import {
   NOTIFICATION_PUBLISHER,
   NotificationPublisher,
@@ -46,6 +48,11 @@ export class OrderStatusNotificationListener
     @InjectRepository(User)
     @Optional()
     private readonly userRepository?: Repository<User>,
+    @InjectRepository(Order)
+    @Optional()
+    private readonly orderRepository?: Repository<Order>,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {}
 
   onModuleInit() {
@@ -225,7 +232,157 @@ export class OrderStatusNotificationListener
       }
     }
 
+    await this.dispatchOrderStatusEmail(event);
+
     return customerNotifSuccess;
+  }
+
+  private async dispatchOrderStatusEmail(
+    event: OrderStatusChangedEvent,
+  ): Promise<void> {
+    if (!this.configService) return;
+
+    const mode = (
+      this.configService.get<string>('ORDER_STATUS_MAIL_MODE') ||
+      this.configService.get<string>('ECOMMERCE_RESET_MAIL_MODE', 'disabled') ||
+      'disabled'
+    )
+      .trim()
+      .toLowerCase();
+
+    if (mode !== 'mailgun' && mode !== 'resend') {
+      return;
+    }
+
+    let recipientEmail: string | null =
+      typeof (event as any).customerEmail === 'string'
+        ? (event as any).customerEmail.trim()
+        : null;
+    let customerName = 'Cliente';
+
+    if ((!recipientEmail || !recipientEmail.includes('@')) && this.orderRepository) {
+      try {
+        const order = await this.orderRepository.findOne({
+          where: { id: event.orderId },
+          relations: ['guestCustomer'],
+        });
+        if (order) {
+          recipientEmail =
+            order.customerEmail ||
+            order.contactSnapshot?.email ||
+            order.guestCustomer?.email ||
+            null;
+          customerName =
+            order.customerName || order.guestCustomer?.name || 'Cliente';
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `[OrderStatusNotificationListener] No se pudo resolver correo de snapshot para orden=${event.orderNumber}: ${err?.message || err}`,
+        );
+        return;
+      }
+    }
+
+    if (
+      !recipientEmail ||
+      !recipientEmail.includes('@') ||
+      recipientEmail.toLowerCase().endsWith('@anonymized.local')
+    ) {
+      return;
+    }
+
+    const from = (this.configService.get<string>('MAIL_FROM') || '').trim();
+    if (!from || !from.includes('@')) {
+      return;
+    }
+
+    const subject = `Actualización de tu pedido #${event.orderNumber} - COCOA`;
+    const text = `Hola ${customerName}, tu pedido #${event.orderNumber} cambió de estado a ${event.newStatus}.`;
+    const html = `<p>Hola ${customerName},</p><p>Tu pedido <strong>#${event.orderNumber}</strong> cambió de estado a <strong>${event.newStatus}</strong>.</p>`;
+
+    try {
+      if (mode === 'mailgun') {
+        const apiKey = (
+          this.configService.get<string>('MAILGUN_API_KEY') || ''
+        ).trim();
+        const domain = (
+          this.configService.get<string>('MAILGUN_DOMAIN') || ''
+        ).trim();
+        const region = (
+          this.configService.get<string>('MAILGUN_REGION', 'US') || 'US'
+        )
+          .trim()
+          .toUpperCase();
+        if (!apiKey || !domain) return;
+        const hosts: Record<string, string> = {
+          US: 'https://api.mailgun.net',
+          EU: 'https://api.eu.mailgun.net',
+          AU: 'https://api.au.mailgun.net',
+        };
+        const host = hosts[region] || hosts.US;
+        const form = new FormData();
+        form.append('from', from);
+        form.append('to', recipientEmail);
+        form.append('subject', subject);
+        form.append('text', text);
+        form.append('html', html);
+        const auth = Buffer.from(`api:${apiKey}`, 'utf8').toString('base64');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const response = await fetch(`${host}/v3/${domain}/messages`, {
+            method: 'POST',
+            headers: { Authorization: `Basic ${auth}` },
+            body: form,
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            this.logger.warn(
+              `[OrderStatusNotificationListener] Fallo HTTP ${response.status} al enviar correo de estado para orden=${event.orderNumber}`,
+            );
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      } else if (mode === 'resend') {
+        const apiKey = (
+          this.configService.get<string>('RESEND_API_KEY') || ''
+        ).trim();
+        if (!apiKey) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from,
+              to: [recipientEmail],
+              subject,
+              html,
+              text,
+            }),
+            redirect: 'error',
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            this.logger.warn(
+              `[OrderStatusNotificationListener] Fallo HTTP ${response.status} en Resend para orden=${event.orderNumber}`,
+            );
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `[OrderStatusNotificationListener] Error aislado enviando correo de estado para orden=${event.orderNumber}: ${err?.message || err}`,
+      );
+    }
   }
 
   async handleOrderPaymentApproved(

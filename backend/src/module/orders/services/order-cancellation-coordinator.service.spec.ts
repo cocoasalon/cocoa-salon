@@ -209,9 +209,9 @@ describe('OrderCancellationCoordinatorService', () => {
       expect(movement.data.stockBefore).toBe(5);
       expect(movement.data.stockAfter).toBe(7);
 
-      // Verificar actualizacion de pago
-      expect(existingPayment.status).toBe(PaymentStatus.REFUNDED);
-      expect(existingPayment.refundReference).toBeDefined();
+      // Verificar actualizacion de pago (sin confirmación real de pasarela queda en REFUND_PENDING)
+      expect(existingPayment.status).toBe(PaymentStatus.REFUND_PENDING);
+      expect(existingPayment.refundReference).toBeNull();
       expect(existingPayment.refundIdempotencyKey).toBeDefined();
 
       // Verificar historial de auditoria

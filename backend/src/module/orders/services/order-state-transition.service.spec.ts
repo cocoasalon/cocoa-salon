@@ -57,9 +57,9 @@ describe('OrderStateTransitionService', () => {
   });
 
   describe('resolveActorRole', () => {
-    it('debe resolver ADMIN cuando el actor es string o nulo', () => {
-      expect(service.resolveActorRole(null)).toBe('ADMIN');
-      expect(service.resolveActorRole('admin-id')).toBe('ADMIN');
+    it('debe resolver OTHER cuando el actor es string o nulo (sin elevación implícita a ADMIN)', () => {
+      expect(service.resolveActorRole(null)).toBe('OTHER');
+      expect(service.resolveActorRole('admin-id')).toBe('OTHER');
     });
 
     it('debe resolver CLIENTE cuando el actor posee tipo CUSTOMER o rol CLIENTE', () => {
@@ -69,13 +69,13 @@ describe('OrderStateTransitionService', () => {
       ).toBe('CLIENTE');
     });
 
-    it('debe resolver ADMIN si posee rol administrativo o permiso orders:update', () => {
+    it('debe resolver ADMIN solo con rol administrativo y NO elevar por permiso orders:update', () => {
       expect(
         service.resolveActorRole({ roles: [{ name: 'SUPERADMIN' }] }),
       ).toBe('ADMIN');
       expect(
         service.resolveActorRole({ permissions: ['orders:update'] }),
-      ).toBe('ADMIN');
+      ).toBe('OTHER');
     });
 
     it('debe resolver CAJERO si posee rol de caja o ventas', () => {
