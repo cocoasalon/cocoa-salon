@@ -14,6 +14,7 @@ export default function OrderCancellationAction({ order, onRefresh, onFeedback }
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pendingRef = useRef(false);
   const [isPending, setIsPending] = useState(false);
+  const [notes, setNotes] = useState("");
   const titleId = useId();
   const descriptionId = useId();
   const hasOrderId = typeof order.id === "string" &&
@@ -22,11 +23,11 @@ export default function OrderCancellationAction({ order, onRefresh, onFeedback }
     (order.status === "NEW" || order.status === "PENDING");
 
   async function confirmCancellation() {
-    if (pendingRef.current || !canCancel || !order.id) return;
+    if (pendingRef.current || !canCancel || !order.id || !notes.trim()) return;
     pendingRef.current = true;
     setIsPending(true);
     try {
-      await cancelCustomerOrder(order.id);
+      await cancelCustomerOrder(order.id, notes);
       onFeedback(`El pedido #${order.orderNumber} fue cancelado.`, false);
     } catch (error) {
       onFeedback(error instanceof Error ? error.message : "No se pudo cancelar el pedido. Inténtalo de nuevo.", true);
@@ -52,7 +53,7 @@ export default function OrderCancellationAction({ order, onRefresh, onFeedback }
       <button
         type="button"
         disabled={isPending}
-        onClick={() => dialogRef.current?.showModal()}
+        onClick={() => { setNotes(""); dialogRef.current?.showModal(); }}
         className="inline-flex min-h-11 items-center justify-center rounded-md border border-red-600 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50"
       >
         Cancelar pedido
@@ -69,12 +70,16 @@ export default function OrderCancellationAction({ order, onRefresh, onFeedback }
         <p id={descriptionId} className="mt-3 text-sm leading-6 text-gray-600">
           Confirma que deseas cancelar el pedido #{order.orderNumber}. Si su estado cambió, la solicitud podría ser rechazada.
         </p>
+        <label htmlFor={`${titleId}-notes`} className="mt-4 block text-sm font-medium">Motivo de cancelación *</label>
+        <textarea id={`${titleId}-notes`} required maxLength={300} rows={3} value={notes}
+          onChange={(event) => setNotes(event.target.value)} disabled={isPending}
+          className="mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm focus-visible:outline-brand-primary" />
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
           <button type="button" disabled={isPending} onClick={() => dialogRef.current?.close()}
             className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:opacity-50">
             Volver
           </button>
-          <button type="button" disabled={isPending} onClick={() => void confirmCancellation()}
+          <button type="button" disabled={isPending || !notes.trim()} onClick={() => void confirmCancellation()}
             className="min-h-11 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:cursor-not-allowed disabled:opacity-50">
             {isPending ? "Cancelando..." : "Confirmar cancelación"}
           </button>

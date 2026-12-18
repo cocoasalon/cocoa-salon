@@ -28,6 +28,11 @@ for (const value of [process.env.NEXT_PUBLIC_MEDIA_ORIGIN, apiUrl]) {
 }
 
 const nextConfig: NextConfig = {
+  async rewrites() {
+    return process.env.NODE_ENV === "development"
+      ? [{ source: "/api/v1/:path*", destination: `${apiUrl.replace(/\/+$/, "")}/:path*` }]
+      : [];
+  },
   images: {
     remotePatterns: [
       ...uploadPatterns,

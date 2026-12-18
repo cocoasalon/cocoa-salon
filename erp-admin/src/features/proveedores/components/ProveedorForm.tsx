@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Input from "@/components/ui/Input";
-import { createSupplierSchema, type SupplierForm } from "../schemas/supplierSchema";
+import { createSupplierSchema, TAXPAYER_TYPES, type SupplierForm } from "../schemas/supplierSchema";
 import type { Proveedor } from "../types/proveedor.types";
 import { ProveedorServiceError } from "../errors/proveedor-service.error";
 
@@ -18,6 +18,7 @@ interface ProveedorFormProps {
 const SERVER_FIELDS: Record<string, keyof SupplierForm> = {
   name: "companyName", contactName: "contactName", phone: "phone",
   email: "email", address: "address",
+  nrc: "nrc", taxpayerType: "taxpayerType", nit: "nit", economicActivity: "economicActivity",
 };
 
 function getLocalPhone(phone: string) {
@@ -28,6 +29,7 @@ function getLocalPhone(phone: string) {
 export function ProveedorForm({ provider, loading, onSubmit, onCancel }: ProveedorFormProps) {
   const id = useId();
   const submittingRef = useRef(false);
+  const [fiscalOpen, setFiscalOpen] = useState(Boolean(provider?.nrc || provider?.taxpayerType || provider?.nit || provider?.economicActivity));
   const { register, control, handleSubmit, setError, clearErrors, formState: { errors, isValid, isSubmitting } } = useForm<SupplierForm>({
     resolver: zodResolver(createSupplierSchema(provider && {
       companyName: provider.provider, contactName: provider.contactName,
@@ -37,6 +39,8 @@ export function ProveedorForm({ provider, loading, onSubmit, onCancel }: Proveed
       companyName: provider?.provider ?? "", contactName: provider?.contactName ?? "",
       phone: getLocalPhone(provider?.phone ?? ""), email: provider?.email ?? "",
       address: provider?.address ?? "",
+      nrc: provider?.nrc ?? "", taxpayerType: (provider?.taxpayerType ?? "") as SupplierForm["taxpayerType"],
+      nit: provider?.nit ?? "", economicActivity: provider?.economicActivity ?? "",
     },
   });
   const address = useWatch({ control, name: "address" });
@@ -111,6 +115,30 @@ export function ProveedorForm({ provider, loading, onSubmit, onCancel }: Proveed
           {errors.address && <p id={`${id}-address-error`} role="alert" className="mt-2 text-sm text-[#FF5A5A]">{errors.address.message}</p>}
         </div>
       </fieldset>
+      <details className="mt-7 max-w-[496px] rounded-lg border border-[#B8BDC8] px-5 py-4" open={fiscalOpen} onToggle={(event) => setFiscalOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold text-gray-900">Información fiscal <span className="font-normal text-gray-500">(opcional)</span></summary>
+        <fieldset disabled={pending} className="mt-5 flex min-w-0 flex-col gap-5">
+          <Input id={`${id}-nrc`} label="NRC" maxLength={30} placeholder="Ej. 123456-7"
+            errorMessage={errors.nrc?.message} aria-invalid={Boolean(errors.nrc)} {...register("nrc")} />
+          <div>
+            <label htmlFor={`${id}-taxpayerType`} className="mb-2 block text-sm font-semibold text-[#2F2F2F]">Tipo de contribuyente</label>
+            <select id={`${id}-taxpayerType`} {...register("taxpayerType")}
+              aria-invalid={Boolean(errors.taxpayerType)}
+              className="h-12 w-full rounded-lg border border-[#B8BDC8] bg-white px-5 text-base text-[#4A4A4A] focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20">
+              <option value="">Sin especificar</option>
+              {TAXPAYER_TYPES.map((type) => <option key={type} value={type}>{({
+                GRAN_CONTRIBUYENTE: "Gran contribuyente", MEDIANO_CONTRIBUYENTE: "Mediano contribuyente",
+                PEQUENO_CONTRIBUYENTE: "Pequeño contribuyente", OTRO: "Otro",
+              })[type]}</option>)}
+            </select>
+            {errors.taxpayerType && <p role="alert" className="mt-2 text-sm text-[#FF5A5A]">{errors.taxpayerType.message}</p>}
+          </div>
+          <Input id={`${id}-nit`} label="NIT" maxLength={30} placeholder="Ej. 0614-123456-101-2"
+            errorMessage={errors.nit?.message} aria-invalid={Boolean(errors.nit)} {...register("nit")} />
+          <Input id={`${id}-economicActivity`} label="Actividad económica" maxLength={150}
+            errorMessage={errors.economicActivity?.message} aria-invalid={Boolean(errors.economicActivity)} {...register("economicActivity")} />
+        </fieldset>
+      </details>
       {errors.root?.server && <p role="alert" className="mt-6 text-sm text-[#FF5A5A]">{errors.root.server.message}</p>}
       <div className="mt-12 flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-8">
         <button type="button" onClick={onCancel} disabled={pending}

@@ -63,3 +63,31 @@ export async function updateCustomerProfile(
 
   return response.data;
 }
+
+export interface PendingOrdersForDeletion {
+  pendingOrdersCount: number;
+  hasPendingOrders: boolean;
+}
+
+export async function getPendingOrdersForDeletion(): Promise<PendingOrdersForDeletion> {
+  const accessToken = readAccessToken();
+  if (!accessToken) throw new ApiRequestError("Se requiere una sesión activa.", 401, null);
+  const response = await apiRequest<ApiSuccess<PendingOrdersForDeletion>>(
+    `${CUSTOMER_PROFILE_PATH}/pending-orders`,
+    { cache: "no-store", headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  return response.data;
+}
+
+export async function deleteCustomerAccount(password: string, confirmWithPendingOrders: boolean): Promise<void> {
+  const accessToken = readAccessToken();
+  if (!accessToken) throw new ApiRequestError("Se requiere una sesión activa.", 401, null);
+  await apiRequest<ApiSuccess<unknown>, { password: string; confirmWithPendingOrders: boolean }>(
+    CUSTOMER_PROFILE_PATH,
+    {
+      method: "DELETE",
+      body: { password, confirmWithPendingOrders },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  );
+}

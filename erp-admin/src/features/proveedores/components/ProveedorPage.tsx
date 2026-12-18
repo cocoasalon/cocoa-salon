@@ -301,7 +301,10 @@ const {
       if (savingProviderRef.current) return;
       savingProviderRef.current = true;
       try {
-        const response = await update(selectedProvider.id, data);
+        const response = await update(selectedProvider.id, data, {
+          companyName: selectedProvider.provider,
+          contactName: selectedProvider.contactName,
+        });
         if (response.status !== 200) throw new Error("No se pudo actualizar el proveedor.");
         await refresh();
         setSuccessMessage("¡Información actualizada correctamente!");

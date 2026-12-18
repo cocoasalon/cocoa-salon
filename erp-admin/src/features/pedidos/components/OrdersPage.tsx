@@ -3,15 +3,15 @@
 import Link from "next/link";
 import ModuleHeader from "@/components/ui/ModuleHeader";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock3, PackageCheck, Search, SquareArrowOutUpRight, Star, Store, Truck } from "lucide-react";
+import { PackageCheck, Search, SquareArrowOutUpRight, Store, Truck } from "lucide-react";
 import { statusLabels } from "@/features/pedidos/constants/order-status";
-import { isPosSale, saleChannelLabel, saleDeliveryLabel, saleStatusPresentation, UNIFIED_SALES_READY } from "@/features/pedidos/constants/sales";
+import { isPosSale, saleChannelLabel, saleDeliveryLabel, saleStatusPresentation } from "@/features/pedidos/constants/sales";
+import { formatSaleDate } from "@/features/pedidos/constants/sales-date";
 import { listOrders } from "@/features/pedidos/services/orders.service";
 import type { AdminOrderListItem, AdminOrdersResponse } from "@/features/pedidos/types/orders";
 
 
 function formatMoney(value: string): string { return new Intl.NumberFormat("es-SV", { style: "currency", currency: "USD" }).format(Number(value)); }
-function formatDate(value: string): string { return new Intl.DateTimeFormat("es-SV", { dateStyle: "short", timeStyle: "short" }).format(new Date(value)); }
 function DeliveryIcon({ order }: { order: AdminOrderListItem }) {
   if (isPosSale(order)) return null;
   const delivery = order.deliveryType || order.deliveryMethod;
@@ -69,8 +69,8 @@ export default function VentasPage() {
       const params = new URLSearchParams({ page: String(page), limit: "10" });
       if (search.trim()) params.set("search", search.trim());
       if (status) params.set("status", status);
-      if (UNIFIED_SALES_READY && channel) params.set("channel", channel);
-      if (UNIFIED_SALES_READY && deliveryType && channel !== "POS") params.set("deliveryType", deliveryType);
+      if (channel) params.set("channel", channel);
+      if (deliveryType && channel !== "POS") params.set("deliveryType", deliveryType);
       const response = await listOrders(params, controller.signal);
       if (!controller.signal.aborted) setResult(response);
     } catch (caught) { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "No se pudieron cargar las ventas."); }
@@ -84,16 +84,16 @@ export default function VentasPage() {
       requestRef.current?.abort();
     };
   }, [load]);
-  const summary = result?.summary ?? { newOrders: 0, inProcess: 0, onRoute: 0 };
+  const summary = result?.summary ?? { totalCount: 0, totalAmount: "0.00", ecommerceCount: 0, posCount: 0, deliveredCount: 0, cancelledCount: 0, pendingCount: 0 };
 
   return (
     <main className="space-y-8 pb-10 text-[#333232]">
       <ModuleHeader title="Ventas" description="Consulta y gestiona los pedidos de tus clientes." />
       <section className="grid gap-4 md:grid-cols-3">
         {[
-          { label: "Nuevos pedidos", value: summary.newOrders, icon: SquareArrowOutUpRight, iconClass: "bg-blue-100 text-blue-700" },
-          { label: "Procesos", value: summary.inProcess, icon: Clock3, iconClass: "bg-amber-100 text-amber-600" },
-          { label: "Pedidos en ruta", value: summary.onRoute, icon: Star, iconClass: "bg-emerald-100 text-emerald-600" },
+          { label: "Ventas", value: summary.totalCount, icon: SquareArrowOutUpRight, iconClass: "bg-blue-100 text-blue-700" },
+          { label: "Ecommerce", value: summary.ecommerceCount, icon: Store, iconClass: "bg-amber-100 text-amber-600" },
+          { label: "Venta física", value: summary.posCount, icon: PackageCheck, iconClass: "bg-emerald-100 text-emerald-600" },
         ].map((card) => <article key={card.label} className="flex min-h-[78px] items-center gap-3 rounded-md border border-slate-200 border-t-[7px] border-t-brand-secondary bg-white px-4 py-3">
           <span className={`grid size-10 shrink-0 place-items-center rounded-full border border-brand-secondary ${card.iconClass}`}><card.icon size={20} />
           </span><div><p className="text-sm font-semibold text-brand-text-oscuro">{card.label}</p>
@@ -106,17 +106,16 @@ export default function VentasPage() {
         xl:flex-row xl:items-center xl:justify-between">
           <h2 className="text-xl font-semibold">Ventas</h2>
           <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <select aria-label="Canal de venta" aria-describedby={!UNIFIED_SALES_READY ? "sales-filters-pending" : undefined} disabled={!UNIFIED_SALES_READY} value={channel} onChange={(event) => changeChannel(event.target.value)} className="h-11 rounded-lg border border-slate-400 bg-white px-4 text-sm text-[#4A4A4A] disabled:cursor-not-allowed disabled:opacity-50">
+            <select aria-label="Canal de venta" value={channel} onChange={(event) => changeChannel(event.target.value)} className="h-11 rounded-lg border border-slate-400 bg-white px-4 text-sm text-[#4A4A4A] disabled:cursor-not-allowed disabled:opacity-50">
               <option value="">Todos los canales</option><option value="ECOMMERCE">Ecommerce</option><option value="POS">Venta física</option>
             </select>
-            <select aria-label="Modalidad de entrega" aria-describedby={!UNIFIED_SALES_READY ? "sales-filters-pending" : undefined} disabled={!UNIFIED_SALES_READY || channel === "POS"} value={deliveryType} onChange={(event) => changeDelivery(event.target.value)} className="h-11 rounded-lg border border-slate-400 bg-white px-4 text-sm text-[#4A4A4A] disabled:cursor-not-allowed disabled:opacity-50">
+            <select aria-label="Modalidad de entrega" disabled={channel === "POS"} value={deliveryType} onChange={(event) => changeDelivery(event.target.value)} className="h-11 rounded-lg border border-slate-400 bg-white px-4 text-sm text-[#4A4A4A] disabled:cursor-not-allowed disabled:opacity-50">
               <option value="">Todas las entregas</option><option value="STORE_PICKUP">Retiro en tienda</option><option value="HOME_DELIVERY">Entrega a domicilio</option>
             </select>
             <select aria-label="Estado de la venta" value={status} onChange={(event) => changeStatus(event.target.value)} className="h-11 rounded-lg border border-slate-400 bg-white px-4 text-sm text-[#4A4A4A]"><option value="">Todos los estados</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             <label className="flex h-11 min-w-64 items-center gap-2 rounded-lg border border-slate-400 px-3"><Search size={18} className="text-[#3c3c3c]" /><input aria-label="Buscar pedido o cliente" value={search} onChange={(event) => changeSearch(event.target.value)} placeholder="Buscar pedido o cliente" className="w-full text-[#4A4A4A] outline-none placeholder:text-[#4A4A4A]" /></label>
           </div>
         </div>
-        {!UNIFIED_SALES_READY && <p id="sales-filters-pending" className="border-b border-slate-200 px-5 py-3 text-xs text-slate-500">Los filtros por canal y entrega estarán disponibles próximamente.</p>}
         {error ? <div className="grid min-h-72 place-items-center p-8 text-center"><div><p className="text-lg font-semibold text-red-600">{error}</p><button onClick={load} className="mt-4 rounded-lg bg-brand-primary px-6 py-3 font-semibold text-white">Reintentar</button></div></div>
           : loading ? <div className="grid min-h-72 place-items-center text-slate-500">Cargando ventas...</div>
           : !result?.items.length ? <div className="grid min-h-72 place-items-center text-center"><div><PackageCheck className="mx-auto mb-3 text-slate-400" size={42} /><p className="text-lg font-semibold">No hay pedidos para mostrar</p></div></div>
@@ -129,13 +128,11 @@ export default function VentasPage() {
                   const presentation = saleStatusPresentation(order);
                   return <tr key={`${order.channel ?? "legacy"}:${order.id}`} className="border-b border-slate-200 hover:bg-blue-50/50">
                     <td className="px-5 py-4">
-                      {isPosSale(order) && !UNIFIED_SALES_READY
-                        ? <span className="font-semibold">#{order.orderNumber}</span>
-                        : <Link className="font-semibold text-brand-primary hover:underline" href={`/ventas/${encodeURIComponent(order.orderNumber)}`}>#{order.orderNumber}</Link>}
+                      <Link className="font-semibold text-brand-primary hover:underline" href={`/ventas/${encodeURIComponent(order.uniqueKey ?? order.orderNumber)}`}>#{order.orderNumber}</Link>
                     </td>
                     <td className="px-5 py-4">{saleChannelLabel(order)}</td>
-                    <td className="px-5 py-4"><p className="font-medium">{order.customerName}</p><p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">{order.customerEmail && <><span className="break-all">{order.customerEmail}</span><span aria-hidden="true">·</span></>}<span>{order.customerType === "REGISTERED" ? "Registrado" : "Invitado"}</span></p></td>
-                    <td className="px-5 py-4">{formatDate(order.createdAt)}</td>
+                    <td className="px-5 py-4"><p className="font-medium">{order.customerName}</p><p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">{order.customerEmail && <span className="break-all">{order.customerEmail}</span>}{order.customerType && <>{order.customerEmail && <span aria-hidden="true">·</span>}<span>{order.customerType === "REGISTERED" ? "Registrado" : "Invitado"}</span></>}</p></td>
+                    <td className="px-5 py-4">{formatSaleDate(order.createdAt)}</td>
                     <td className="px-5 py-4 font-medium">{formatMoney(order.total)}</td>
                     <td className="px-5 py-4"><span className="flex items-center gap-2"><DeliveryIcon order={order} />{saleDeliveryLabel(order)}</span></td>
                     <td className="px-5 py-4"><span style={presentation.colors} className="inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium">{presentation.label}</span></td>

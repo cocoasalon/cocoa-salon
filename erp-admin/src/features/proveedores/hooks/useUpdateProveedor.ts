@@ -5,12 +5,16 @@ import { updateProveedor } from "@/features/proveedores/services/updateProveedor
 export function useUpdateProveedor() {
   const [loading, setLoading] = useState(false);
 
- const update = async (id: string, data: SupplierForm) => {
+ const update = async (
+   id: string,
+   data: SupplierForm,
+   original?: Pick<SupplierForm, "companyName" | "contactName">,
+ ) => {
   
   try {
     setLoading(true);
 
-    const response = await updateProveedor(id, data);
+    const response = await updateProveedor(id, data, original);
 
     
 

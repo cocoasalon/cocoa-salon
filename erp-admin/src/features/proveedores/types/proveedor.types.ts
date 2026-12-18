@@ -7,6 +7,10 @@ export interface Proveedor {
   contactName: string;
   email: string;
   address: string;
+  nrc: string;
+  taxpayerType: string;
+  nit: string;
+  economicActivity: string;
 }
 
 export interface BackendSupplier {
@@ -16,6 +20,10 @@ export interface BackendSupplier {
   phone: string | null;
   email: string | null;
   address: string | null;
+  nrc?: string | null;
+  taxpayerType?: string | null;
+  nit?: string | null;
+  economicActivity?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -4,8 +4,8 @@ import type { LegalAcceptanceRecord } from "@/components/ui/LegalAcceptanceHisto
 export type OrderStatus = "NEW" | "PENDING" | "ON_ROUTE" | "READY_FOR_PICKUP" | "DELIVERED" | "CANCELLED";
 
 export interface AdminOrderListItem {
-  /** Provisional unified-sales field; integration awaits the backend contract. */
-  channel?: string | null;
+  channel?: "ECOMMERCE" | "POS" | null;
+  uniqueKey?: string;
   id: string;
   orderNumber: string;
   customerName: string;
@@ -14,16 +14,28 @@ export interface AdminOrderListItem {
   total: string;
   deliveryType: string;
   deliveryMethod?: string | null;
-  status: OrderStatus | "COMPLETED";
-  customerType: "REGISTERED" | "GUEST";
+  status: OrderStatus | "COMPLETED" | "Entregado";
+  customerType?: "REGISTERED" | "GUEST" | null;
   paymentMethod: string | null;
   paymentStatus: string | null;
 }
 
 export interface AdminOrdersResponse {
   items: AdminOrderListItem[];
-  summary: { newOrders: number; inProcess: number; onRoute: number };
+  summary: { totalCount: number; totalAmount: string; ecommerceCount: number; posCount: number; deliveredCount: number; cancelledCount: number; pendingCount: number };
   meta: PaginationMetadata;
+}
+
+export interface AdminSalePayment {
+  id: string;
+  paymentMethod: string;
+  amount: string | number;
+  status: string;
+  amountReceived?: string | number | null;
+  changeAmount?: string | number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+  cardBrand?: string | null;
 }
 
 export interface AdminOrderDetail extends AdminOrderListItem {
@@ -52,6 +64,7 @@ export interface AdminOrderDetail extends AdminOrderListItem {
     branchAddress?: string | null;
   };
   payment: { method: string; status: string; amount: string; cardLastFour?: string | null; cardBrand?: string | null } | null;
+  payments?: AdminSalePayment[];
   items: Array<{
     id: string;
     quantity: number;

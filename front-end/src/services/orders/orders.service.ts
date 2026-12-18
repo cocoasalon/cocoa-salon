@@ -77,14 +77,15 @@ export async function getOrders(query: OrdersQuery = {}) {
   } satisfies OrdersResponse;
 }
 
-export async function cancelCustomerOrder(orderId: string): Promise<void> {
+export async function cancelCustomerOrder(orderId: string, notes: string): Promise<void> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) {
     throw new Error("No se pudo identificar el pedido. Actualiza el historial e inténtalo de nuevo.");
   }
 
+  if (!notes.trim()) throw new Error("Indica el motivo de cancelación.");
   await apiRequest(`/orders/${encodeURIComponent(orderId)}/status`, {
     method: "PATCH",
     headers: getAuthHeaders(),
-    body: { status: "CANCELLED" },
+    body: { status: "CANCELLED", notes: notes.trim() },
   });
 }

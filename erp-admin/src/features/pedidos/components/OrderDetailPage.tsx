@@ -11,6 +11,7 @@ import { cancelOrder, getOrder, updateOrderStatus } from "@/features/pedidos/ser
 import type { AdminOrderDetail, OrderStatus } from "@/features/pedidos/types/orders";
 import { getOrderStatusTransitions, statusColors, statusLabels as labels } from "@/features/pedidos/constants/order-status";
 import { isPosSale, saleChannelLabel, saleDeliveryLabel, saleStatusPresentation } from "@/features/pedidos/constants/sales";
+import { formatSaleDate } from "@/features/pedidos/constants/sales-date";
 
 
 
@@ -18,13 +19,7 @@ const money = (value: string | number) =>
   new Intl.NumberFormat("es-SV", { style: "currency", currency: "USD" }).format(
     Number(value),
   );
-const date = (value?: string | null) =>
-  value
-    ? new Intl.DateTimeFormat("es-SV", {
-        dateStyle: "short",
-        timeStyle: "short",
-      }).format(new Date(value))
-    : "No disponible";
+const date = formatSaleDate;
 const paymentLabel = (value?: string | null) => {
   const labels: Record<string, string> = {
     CARD: "Pago con tarjeta", PAY_AT_STORE: "Pago en local", CASH: "Efectivo",
@@ -32,9 +27,13 @@ const paymentLabel = (value?: string | null) => {
   };
   return value ? labels[value] ?? value : "No disponible";
 };
+const paymentStatusLabels: Record<string, string> = {
+  COMPLETED: "Completado", CANCELLED: "Cancelado", PENDING: "Pendiente", REFUNDED: "Reembolsado",
+};
 
 export default function VentaDetailPage() {
-  const { orderNumber } = useParams<{ orderNumber: string }>();
+  const { orderNumber: routeOrderNumber } = useParams<{ orderNumber: string }>();
+  const orderNumber = decodeURIComponent(routeOrderNumber);
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus>("NEW");
   const [loading, setLoading] = useState(true);
@@ -51,7 +50,7 @@ export default function VentaDetailPage() {
     try {
       const data = await getOrder(orderNumber);
       setOrder(data);
-      setSelectedStatus(data.status === "COMPLETED" ? "DELIVERED" : data.status);
+      setSelectedStatus(data.status === "COMPLETED" || data.status === "Entregado" ? "DELIVERED" : data.status);
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -71,7 +70,7 @@ export default function VentaDetailPage() {
   const deliveryType = order?.delivery?.deliveryType || order?.deliveryType || order?.deliveryMethod || undefined;
   const paymentMethod = order?.payment?.method ?? order?.paymentMethod;
   const paymentStatus = order?.payment?.status ?? order?.paymentStatus;
-  const nextStatuses = order && !isPos && order.status !== "COMPLETED"
+  const nextStatuses = order && !isPos && order.status !== "COMPLETED" && order.status !== "Entregado"
     ? getOrderStatusTransitions(order.status, deliveryType)
         .filter((status) => status !== "CANCELLED" || order.canCancel === true)
     : [];
@@ -98,9 +97,9 @@ export default function VentaDetailPage() {
   }
 
   async function saveStatus(paymentConfirmed = false, cancellationConfirmed = false) {
-    if (saveRequestRef.current || !order || order.orderNumber !== orderNumber || !canSaveStatus ||
+    if (saveRequestRef.current || !order || (order.uniqueKey ?? order.orderNumber) !== orderNumber || !canSaveStatus ||
       (requiresPaymentConfirmation && !paymentConfirmed) ||
-      (selectedStatus === "CANCELLED" && (!cancellationConfirmed || order.canCancel !== true))) return;
+      (selectedStatus === "CANCELLED" && (!cancellationConfirmed || order.canCancel !== true || !cancellationNotes.trim()))) return;
 
     saveRequestRef.current = true;
     setShowPaymentConfirmation(false);
@@ -170,7 +169,7 @@ export default function VentaDetailPage() {
       : [order.delivery?.branchName, order.delivery?.branchAddress]
           .filter(Boolean)
           .join(" — ");
-  const availableStatuses = order.status === "COMPLETED" ? [] : [order.status, ...nextStatuses];
+  const availableStatuses = order.status === "COMPLETED" || order.status === "Entregado" ? [] : [order.status, ...nextStatuses] as OrderStatus[];
   const saleStatus = saleStatusPresentation(order);
 
   return (
@@ -270,13 +269,15 @@ export default function VentaDetailPage() {
           Si su estado cambió, la solicitud podría ser rechazada.
         </p>
         <label htmlFor="order-cancellation-notes" className="mt-4 block text-sm font-medium">
-          Motivo (opcional)
+          Motivo de cancelación *
         </label>
         <textarea
           id="order-cancellation-notes"
           value={cancellationNotes}
           onChange={(event) => setCancellationNotes(event.target.value)}
           disabled={saving}
+          required
+          maxLength={300}
           rows={3}
           className="mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm focus-visible:outline-brand-primary"
         />
@@ -285,7 +286,7 @@ export default function VentaDetailPage() {
             className="min-h-11 rounded-lg border border-brand-primary px-4 py-2 text-sm font-semibold text-brand-primary disabled:opacity-50">
             Volver
           </button>
-          <button type="button" disabled={saving || !canSaveStatus} onClick={() => void saveStatus(false, true)}
+          <button type="button" disabled={saving || !canSaveStatus || !cancellationNotes.trim()} onClick={() => void saveStatus(false, true)}
             className="min-h-11 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
             {saving ? "Cancelando..." : "Confirmar cancelación"}
           </button>
@@ -332,14 +333,14 @@ export default function VentaDetailPage() {
                 label="Teléfono"
                 value={order.buyer.phone || "No disponible"}
               />
-              <Info
+              {order.customerType && <Info
                 label="Cuenta registrada"
                 value={
                   order.customerType === "REGISTERED"
                     ? date(order.buyer.registeredAt)
                     : "No registrada"
                 }
-              />
+              />}
             </dl>
             <div className="mt-5 border-t border-blue-200 pt-4">
               <p className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase text-slate-500">
@@ -383,7 +384,7 @@ export default function VentaDetailPage() {
                       <Info label="Variante" value={[item.size, item.color].filter(Boolean).join(" / ") || "Única"} />
                       <Info label="Cantidad" value={String(item.quantity)} />
                       <Info label="Precio unitario" value={money(unitPrice)} />
-                      <Info label="Precio total" value={money(unitPrice * item.quantity)} />
+                      <Info label="Precio total" value={money(isPos ? item.subtotal : unitPrice * item.quantity)} />
                     </dl>
                   </article>
                 );
@@ -441,8 +442,7 @@ export default function VentaDetailPage() {
                         </td>
                         <td className="px-4 py-3 text-right font-semibold">
                             {money(
-                              (item.salePriceSnapshot ?? item.unitPrice) *
-                                item.quantity,
+                              isPos ? item.subtotal : (item.salePriceSnapshot ?? item.unitPrice) * item.quantity,
                             )}
                         </td>
                       </tr>
@@ -464,7 +464,21 @@ export default function VentaDetailPage() {
               </div>
             </div>
           </section>
-          {order.customerType === "GUEST" && (
+          {isPos && <section className="rounded-xl bg-slate-50 p-4 sm:p-5">
+            <h2 className="mb-5 text-xl font-semibold">Pagos</h2>
+            {order.payments?.length ? <div className="space-y-3">
+              {order.payments.map((payment) => <dl key={payment.id} className="grid gap-4 rounded-lg border border-brand-secondary bg-white p-4 text-sm sm:grid-cols-2">
+                <Info label="Método de pago" value={paymentLabel(payment.paymentMethod)} />
+                <Info label="Monto" value={money(payment.amount)} />
+                <Info label="Estado" value={paymentStatusLabels[payment.status] ?? payment.status} />
+                {payment.amountReceived != null && <Info label="Efectivo recibido" value={money(payment.amountReceived)} />}
+                {payment.paymentMethod === "CASH" && payment.changeAmount != null && <Info label="Cambio" value={money(payment.changeAmount)} />}
+                {payment.referenceNumber && <Info label="Referencia" value={payment.referenceNumber} />}
+                {payment.cardLastFour && <Info label="Tarjeta" value={[payment.cardBrand, `•••• ${payment.cardLastFour}`].filter(Boolean).join(" ")} />}
+              </dl>)}
+            </div> : <p className="text-sm">No hay pagos registrados.</p>}
+          </section>}
+          {!isPos && order.customerType === "GUEST" && (
             <LegalAcceptanceHistory records={order.legalAcceptances} />
           )}
           <section

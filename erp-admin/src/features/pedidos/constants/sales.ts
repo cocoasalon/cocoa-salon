@@ -1,16 +1,13 @@
 import { statusColors, statusLabels } from "./order-status";
 import type { AdminOrderListItem, OrderStatus } from "../types/orders";
 
-// Enable only after confirming the unified endpoint, filter values and POS detail contract.
-export const UNIFIED_SALES_READY = false;
-
 export function isPosSale(sale: Pick<AdminOrderListItem, "channel">): boolean {
   return sale.channel === "POS";
 }
 
 export function saleChannelLabel(sale: Pick<AdminOrderListItem, "channel">): string {
   if (isPosSale(sale)) return "Venta física";
-  if (sale.channel === "ECOMMERCE" || sale.channel === "ONLINE") return "Ecommerce";
+  if (sale.channel === "ECOMMERCE") return "Ecommerce";
   return sale.channel || "Sin especificar";
 }
 
@@ -24,7 +21,7 @@ export function saleDeliveryLabel(sale: Pick<AdminOrderListItem, "channel" | "de
 
 export function saleStatusPresentation(sale: Pick<AdminOrderListItem, "channel"> & { status: string }) {
   // Only completed physical sales are displayed as delivered; cancellations retain their state.
-  const status = isPosSale(sale) && sale.status === "COMPLETED" ? "DELIVERED" : sale.status;
+  const status = isPosSale(sale) && (sale.status === "COMPLETED" || sale.status === "Entregado") ? "DELIVERED" : sale.status;
   const knownStatus = Object.hasOwn(statusLabels, status);
   return {
     label: knownStatus ? statusLabels[status as OrderStatus] : status,

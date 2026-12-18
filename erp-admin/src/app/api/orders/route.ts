@@ -8,7 +8,7 @@ import {
 export async function GET(request: NextRequest): Promise<Response> {
   try {
     const response = await fetchBackendWithAuth(
-      `${getBackendUrl("/admin/orders")}${request.nextUrl.search}`,
+      `${getBackendUrl("/admin/orders/unified-sales")}${request.nextUrl.search}`,
       { method: "GET", cache: "no-store" },
     );
     return forwardBackendResponse(response);

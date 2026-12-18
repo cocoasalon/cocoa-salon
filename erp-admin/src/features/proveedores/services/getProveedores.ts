@@ -45,6 +45,10 @@ export async function getProveedores({
       contactName: supplier.contactName ?? "",
       email: supplier.email ?? "",
       address: supplier.address ?? "",
+      nrc: supplier.nrc ?? "",
+      taxpayerType: supplier.taxpayerType ?? "",
+      nit: supplier.nit ?? "",
+      economicActivity: supplier.economicActivity ?? "",
     })),
     pagination: body.meta,
   };

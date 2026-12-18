@@ -41,6 +41,7 @@ const valid = () => ({
   phone: "75943334",
   email: "contacto@empresa.com",
   address: "Calle Central 12, San Salvador",
+  nrc: "", taxpayerType: "", nit: "", economicActivity: "",
 });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -51,16 +52,16 @@ function assertInvalidField(schema, data, field) {
 }
 
 test("requires all five general and contact fields, rejecting blanks", () => {
-  for (const field of Object.keys(valid())) {
+  for (const field of ["companyName", "contactName", "phone", "email", "address"]) {
     for (const value of [undefined, "", "   ", "\t\n"]) {
       assertInvalidField(supplierSchema, { ...valid(), [field]: value }, field);
     }
   }
 });
 
-test("trims all fields before validation and payload construction", () => {
+test("trims text fields before validation and payload construction", () => {
   const padded = Object.fromEntries(
-    Object.entries(valid()).map(([field, value]) => [field, `  ${value}  `]),
+    Object.entries(valid()).map(([field, value]) => [field, field === "taxpayerType" ? value : `  ${value}  `]),
   );
   assert.deepEqual(plain(supplierSchema.parse(padded)), valid());
   assert.deepEqual(plain(buildProveedorPayload(padded)), {
@@ -69,6 +70,7 @@ test("trims all fields before validation and payload construction", () => {
     phone: "+50375943334",
     email: valid().email,
     address: valid().address,
+    nrc: null, taxpayerType: null, nit: null, economicActivity: null,
   });
 });
 
@@ -127,9 +129,9 @@ test("preserves unchanged legacy commercial names but validates edited names", (
   }).success, true);
 });
 
-test("builds only supported supplier fields and prefixes the local phone once", () => {
+test("builds supported supplier and fiscal fields and prefixes the local phone once", () => {
   const payload = buildProveedorPayload({
-    ...valid(), nrc: "12345", nit: "12345", taxpayerType: "GRANDE", economicActivity: "Belleza",
+    ...valid(), nrc: "123456-7", nit: "0614-123456-101-2", taxpayerType: "GRAN_CONTRIBUYENTE", economicActivity: "Belleza",
   });
   assert.deepEqual(plain(payload), {
     name: valid().companyName,
@@ -137,6 +139,7 @@ test("builds only supported supplier fields and prefixes the local phone once", 
     phone: "+50375943334",
     email: valid().email,
     address: valid().address,
+    nrc: "123456-7", nit: "0614-123456-101-2", taxpayerType: "GRAN_CONTRIBUYENTE", economicActivity: "Belleza",
   });
 });
 
@@ -146,8 +149,10 @@ test("maps full supplier contact data and legacy null fields for editing", async
     {
       id: "current", name: "Comercial N\u00fa\u00f1ez", contactName: "Ana L\u00f3pez",
       phone: "+50375943334", email: "contacto@empresa.com", address: "Calle Central",
+      nrc: "123456-7", taxpayerType: "OTRO", nit: "06141234561012", economicActivity: "Belleza",
     },
-    { id: "legacy", name: "Proveedor S.A.", contactName: null, phone: null, email: null, address: null },
+    { id: "legacy", name: "Proveedor S.A.", contactName: null, phone: null, email: null, address: null,
+      nrc: null, taxpayerType: null, nit: null, economicActivity: null },
   ];
   const { unwrapApiSuccess } = load("src/lib/api-response.ts");
   const calls = [];
@@ -168,8 +173,10 @@ test("maps full supplier contact data and legacy null fields for editing", async
       {
         id: "current", provider: "Comercial N\u00fa\u00f1ez", contactName: "Ana L\u00f3pez",
         phone: "+50375943334", email: "contacto@empresa.com", address: "Calle Central",
+        nrc: "123456-7", taxpayerType: "OTRO", nit: "06141234561012", economicActivity: "Belleza",
       },
-      { id: "legacy", provider: "Proveedor S.A.", contactName: "", phone: "", email: "", address: "" },
+      { id: "legacy", provider: "Proveedor S.A.", contactName: "", phone: "", email: "", address: "",
+        nrc: "", taxpayerType: "", nit: "", economicActivity: "" },
     ],
     pagination: meta,
   });
