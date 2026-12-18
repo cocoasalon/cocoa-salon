@@ -133,8 +133,8 @@ export class AdminOrdersController {
   @Permissions('orders:read')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Obtener el detalle de una venta' })
-  findOne(@Param('orderNumber') orderNumber: string) {
-    return this.ordersService.findOneForAdmin(orderNumber);
+  findOne(@Param('orderNumber') orderNumber: string, @Req() req?: any) {
+    return this.ordersService.findOneForAdmin(orderNumber, req?.user);
   }
 
   @Get(':identifier/audit-history')
@@ -193,11 +193,10 @@ export class AdminOrdersController {
     @Body() updateOrderStatusDto: UpdateOrderStatusDto,
     @Req() req: any,
   ) {
-    const changedById = req.user?.id;
     const orderResult = await this.ordersService.updateStatusByOrderNumber(
       orderNumber,
       updateOrderStatusDto,
-      changedById,
+      req.user,
     );
 
     // Desinfectar respuesta HTTP: No exponer internals del evento de dominio en la API
@@ -234,6 +233,7 @@ export class AdminOrdersController {
     const changedById = req.user?.id;
     return this.ordersService.completeStorePickupOrder(orderNumber, {
       changedById,
+      actor: req.user,
     });
   }
 
@@ -244,25 +244,27 @@ export class AdminOrdersController {
   @ApiOperation({
     summary: 'Cancelar retiro en tienda y liberar reservas (BE-FIX-INV-05)',
     description:
-      'Transiciona la orden a CANCELLED liberando atómicamente las reservas activas a RELEASED con incremento consistente de stock disponible sin producir valores negativos.',
+      'Transiciona la orden a CANCELLED exigiendo motivo (notes), validando permisos/sucursal y restricciones financieras Cubo, liberando atómicamente las reservas activas a RELEASED.',
   })
   @ApiResponse({
     status: 200,
     description: 'Pedido de retiro cancelado y reservas liberadas exitosamente.',
   })
   @ApiBadRequestResponse({
-    description: 'Transición de estado no permitida.',
+    description: 'Transición de estado no permitida o motivo (notes) faltante.',
   })
   @ApiNotFoundResponse({
     description: 'El pedido solicitado no existe (code: ORDER_NOT_FOUND).',
   })
   async cancelPickup(
     @Param('orderNumber') orderNumber: string,
-    @Req() req: any,
+    @Body() body: { notes?: string } = {},
+    @Req() req?: any,
   ) {
-    const changedById = req.user?.id;
     return this.ordersService.cancelStorePickupOrder(orderNumber, {
-      changedById,
+      changedById: req?.user?.id,
+      actor: req?.user,
+      notes: body?.notes,
     });
   }
 }

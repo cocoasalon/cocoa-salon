@@ -33,6 +33,7 @@ import { OrderStateMachineService, OrderSideEffect } from './services/order-stat
 import { OrderCancellationCoordinatorService } from './services/order-cancellation-coordinator.service';
 import { OrderEventsPublisherService } from './services/order-events-publisher.service';
 import { OrderOutboxService } from './services/order-outbox.service';
+import { evaluateCanCancel } from './utils/order-cancellation-eligibility.util';
 import {
   ORDER_RECEIVED_PENDING_PAYMENT,
   ORDER_STATUS_CHANGED,
@@ -360,7 +361,7 @@ export class OrdersService {
     );
   }
 
-  async findOneForAdmin(orderIdentifier: string) {
+  async findOneForAdmin(orderIdentifier: string, actor?: any) {
     const identifier = orderIdentifier.trim();
 
     const where = this.isValidUuid(identifier)
@@ -405,23 +406,31 @@ export class OrdersService {
     }
 
     let hasUncertainAttempt = false;
+    let hasActiveOrUncertainAttempt = false;
     if (
       payment &&
       (payment.paymentMethod === PaymentMethod.CUBO ||
         payment.provider === PaymentProvider.CUBO)
     ) {
       try {
-        const uncertain = await this.orderRepository.manager
+        const blockingAttempts = await this.orderRepository.manager
           .getRepository(PaymentAttempt)
-          .findOne({
+          .find({
             where: {
               paymentId: payment.id,
-              status: PaymentAttemptStatus.UNCERTAIN,
+              status: In([
+                PaymentAttemptStatus.ACTIVE,
+                PaymentAttemptStatus.UNCERTAIN,
+              ]),
             },
           });
-        hasUncertainAttempt = Boolean(uncertain);
+        hasActiveOrUncertainAttempt = blockingAttempts.length > 0;
+        hasUncertainAttempt = blockingAttempts.some(
+          (a) => a.status === PaymentAttemptStatus.UNCERTAIN,
+        );
       } catch {
         hasUncertainAttempt = false;
+        hasActiveOrUncertainAttempt = false;
       }
     }
     const erpProjection = this.resolveErpPaymentProjection(
@@ -430,17 +439,38 @@ export class OrdersService {
       hasUncertainAttempt,
     );
 
+    const {
+      customer: rawCustomer,
+      guestOrderAccessTokenHash: _ignoredGuestTokenHash,
+      ...safeOrderFields
+    } = order;
+
+    const safeCustomer = rawCustomer
+      ? {
+          id: rawCustomer.id,
+          fullName: rawCustomer.fullName,
+          email: rawCustomer.email,
+          phone: rawCustomer.phone ?? null,
+          dui: rawCustomer.dui ?? null,
+          isActive: rawCustomer.isActive,
+          createdAt: rawCustomer.createdAt,
+        }
+      : null;
+
     return {
       success: true,
       data: {
-        ...order,
-        guestOrderAccessTokenHash: undefined,
+        ...safeOrderFields,
+        customer: safeCustomer,
         customerType: order.customerId ? 'REGISTERED' : 'GUEST',
         isConfirmedSale: erpProjection.isConfirmedSale,
         erpPaymentState: erpProjection.erpPaymentState,
-        canCancel:
-          order.status !== OrderStatus.DELIVERED &&
-          order.status !== OrderStatus.CANCELLED,
+        canCancel: evaluateCanCancel({
+          order,
+          actor,
+          payment,
+          hasActiveOrUncertainCuboAttempt: hasActiveOrUncertainAttempt,
+        }),
         legalAcceptances,
         buyer: {
           fullName:
@@ -448,7 +478,7 @@ export class OrdersService {
           email: order.customerEmail || order.guestCustomer?.email || null,
           phone: order.customerPhone || order.guestCustomer?.phone || null,
           dui: order.contactSnapshot?.dui || null,
-          registeredAt: order.customer?.createdAt || null,
+          registeredAt: rawCustomer?.createdAt || null,
         },
         payment: payment
           ? {
@@ -520,8 +550,17 @@ export class OrdersService {
         if ((order.channel as any) === 'POS') continue;
         const payment = paymentByOrder.get(order.id) || null;
         const proj = this.resolveErpPaymentProjection(order, payment);
+        const rawDeliveryType = (
+          order.delivery?.deliveryType ||
+          order.deliveryMethod ||
+          ''
+        )
+          .toString()
+          .trim();
         const deliveryType =
-          order.delivery?.deliveryType || order.deliveryMethod;
+          rawDeliveryType.toUpperCase() === 'PICKUP'
+            ? 'STORE_PICKUP'
+            : rawDeliveryType;
         unified.push({
           id: order.id,
           uniqueKey: `ECOMMERCE:${order.id}`,
@@ -548,14 +587,44 @@ export class OrdersService {
         order: { createdAt: 'DESC' },
       });
 
+      const posCustomerIds = Array.from(
+        new Set(
+          sales
+            .map((s) => s.customerId)
+            .filter((cid): cid is string => Boolean(cid)),
+        ),
+      );
+      const posCustomers =
+        posCustomerIds.length > 0
+          ? await this.orderRepository.manager.getRepository(Customer).find({
+              where: { id: In(posCustomerIds) },
+              withDeleted: true,
+              select: [
+                'id',
+                'fullName',
+                'email',
+                'phone',
+                'dui',
+                'isActive',
+                'createdAt',
+              ],
+            })
+          : [];
+      const posCustomerMap = new Map(posCustomers.map((c) => [c.id, c]));
+
       for (const sale of sales) {
         const normalized = this.normalizePosSaleStatus(sale.status);
+        const posCustomer = sale.customerId
+          ? posCustomerMap.get(sale.customerId) || null
+          : null;
         unified.push({
           id: sale.id,
           uniqueKey: `POS:${sale.id}`,
           reference: sale.saleNumber,
-          customerName: 'Cliente Mostrador POS',
-          customerEmail: null,
+          customerName: sale.customerId
+            ? posCustomer?.fullName || 'Cliente POS'
+            : 'Cliente Mostrador POS',
+          customerEmail: sale.customerId ? posCustomer?.email || null : null,
           createdAt: sale.createdAt,
           total: Number(sale.totalAmount || 0).toFixed(2),
           channel: 'POS',
@@ -658,6 +727,21 @@ export class OrdersService {
         });
       }
       const normalized = this.normalizePosSaleStatus(sale.status);
+      const posCustomer = sale.customerId
+        ? await this.orderRepository.manager.getRepository(Customer).findOne({
+            where: { id: sale.customerId },
+            withDeleted: true,
+            select: [
+              'id',
+              'fullName',
+              'email',
+              'phone',
+              'dui',
+              'isActive',
+              'createdAt',
+            ],
+          })
+        : null;
       return {
         success: true,
         data: {
@@ -669,6 +753,22 @@ export class OrdersService {
           status: normalized.status,
           isConfirmedSale: normalized.isConfirmedSale,
           paymentMethod: sale.paymentMethod,
+          customerId: sale.customerId || null,
+          customerName: sale.customerId
+            ? posCustomer?.fullName || 'Cliente POS'
+            : 'Cliente Mostrador POS',
+          customerEmail: sale.customerId ? posCustomer?.email || null : null,
+          customer: posCustomer
+            ? {
+                id: posCustomer.id,
+                fullName: posCustomer.fullName,
+                email: posCustomer.email,
+                phone: posCustomer.phone ?? null,
+                dui: posCustomer.dui ?? null,
+                isActive: posCustomer.isActive,
+                createdAt: posCustomer.createdAt,
+              }
+            : null,
           subtotal: Number(sale.subtotalAmount || 0).toFixed(2),
           discountTotal: Number(sale.discountAmount || 0).toFixed(2),
           total: Number(sale.totalAmount || 0).toFixed(2),
@@ -2767,7 +2867,7 @@ export class OrdersService {
     actor: any,
   ): 'ADMIN' | 'CAJERO' | 'BODEGA' | 'CLIENTE' | 'OTHER' {
     if (!actor || typeof actor === 'string') {
-      return 'ADMIN'; // Fallback permisivo para invocaciones internas directas o IDs simples
+      return 'OTHER';
     }
 
     if (actor.type === 'CUSTOMER') {
@@ -2785,8 +2885,13 @@ export class OrdersService {
     if (actor.rol && typeof actor.rol === 'string') {
       roles.push(actor.rol);
     }
+    if (actor.role) {
+      roles.push(
+        typeof actor.role === 'string' ? actor.role : actor.role?.name || '',
+      );
+    }
 
-    const normalizedRoles = roles.map((r) => r.toUpperCase());
+    const normalizedRoles = roles.map((r) => r.trim().toUpperCase()).filter(Boolean);
 
     if (normalizedRoles.some((r) => r === 'CLIENTE' || r === 'CUSTOMER')) {
       return 'CLIENTE';
@@ -2795,9 +2900,7 @@ export class OrdersService {
     if (
       normalizedRoles.some(
         (r) => r === 'ADMIN' || r === 'SUPERADMIN' || r === 'ADMINISTRADOR',
-      ) ||
-      (Array.isArray(actor.permissions) &&
-        actor.permissions.includes('orders:update'))
+      )
     ) {
       return 'ADMIN';
     }
@@ -3141,17 +3244,34 @@ export class OrdersService {
     const actorBranchId = actor?.branchId || actor?.assignedBranchId || null;
     const oldStatus = order.status;
 
+    // 1. Validar propiedad, sucursal y permisos de actor sobre el estado objetivo ANTES del retorno idempotente
+    this.validateCustomerOwnership(actorRole, actorId, order.customerId);
+    const orderBranchId = order.delivery?.branchId || null;
+    this.validateBranchScope(actorRole, actorBranchId, orderBranchId);
+    if (actorRole === 'OTHER') {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (actorRole === 'CLIENTE' && newStatus !== OrderStatus.CANCELLED) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (actorRole === 'CAJERO' && newStatus !== OrderStatus.DELIVERED) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+    if (
+      actorRole === 'BODEGA' &&
+      ![
+        OrderStatus.PENDING,
+        OrderStatus.READY_FOR_PICKUP,
+        OrderStatus.ON_ROUTE,
+      ].includes(newStatus)
+    ) {
+      this.validateRoleStatusTransition(actorRole, oldStatus, newStatus);
+    }
+
     // Idempotencia / No-Op: Si el estado actual es igual al nuevo estado solicitado
     if (oldStatus === newStatus) {
       return { order, oldStatus, isNoOp: true };
     }
-
-    // 1. Validar propiedad si es un cliente
-    this.validateCustomerOwnership(actorRole, actorId, order.customerId);
-
-    // 2. Validar sucursal si el usuario operativo pertenece a una sucursal específica
-    const orderBranchId = order.delivery?.branchId || null;
-    this.validateBranchScope(actorRole, actorBranchId, orderBranchId);
 
     // 3. Validar transición y roles mediante la máquina de estados centralizada
     const transitionRule = this.getStateMachine().validateTransition(
@@ -4765,7 +4885,7 @@ export class OrdersService {
 
   async completeStorePickupOrder(
     orderIdOrNumber: string,
-    options?: { changedById?: string; notes?: string },
+    options?: { changedById?: string; notes?: string; actor?: any },
     manager?: EntityManager,
   ): Promise<Order> {
     const runInTx = async (tx: EntityManager) => {
@@ -5021,9 +5141,16 @@ export class OrdersService {
    */
   async cancelStorePickupOrder(
     orderIdOrNumber: string,
-    options?: { changedById?: string; notes?: string },
+    options?: { changedById?: string; notes?: string; actor?: any },
     manager?: EntityManager,
   ): Promise<Order> {
+    if (options?.actor && (!options?.notes || !options.notes.trim())) {
+      throw new BadRequestException({
+        code: 'CANCELLATION_REASON_REQUIRED',
+        message: 'El motivo de cancelación (notes) es obligatorio.',
+      });
+    }
+
     const runInTx = async (tx: EntityManager) => {
       const isUuid =
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
@@ -5047,6 +5174,7 @@ export class OrdersService {
           }
           if (typeof ordQb.leftJoinAndSelect === 'function') {
             ordQb.leftJoinAndSelect('ord.items', 'items');
+            ordQb.leftJoinAndSelect('ord.delivery', 'delivery');
           }
           order = await ordQb.getOne();
         } else if (typeof tx.findOne === 'function') {
@@ -5054,7 +5182,7 @@ export class OrdersService {
             where: isUuid
               ? { id: orderIdOrNumber }
               : { orderNumber: orderIdOrNumber },
-            relations: ['items'],
+            relations: ['items', 'delivery'],
           });
         }
       } catch {
@@ -5063,7 +5191,7 @@ export class OrdersService {
             where: isUuid
               ? { id: orderIdOrNumber }
               : { orderNumber: orderIdOrNumber },
-            relations: ['items'],
+            relations: ['items', 'delivery'],
           });
         }
       }
@@ -5073,6 +5201,23 @@ export class OrdersService {
           code: 'ORDER_NOT_FOUND',
           message: `Pedido ${orderIdOrNumber} no encontrado`,
         });
+      }
+
+      // Validar permisos y sucursal ANTES de la idempotencia cuando se invoca con actor explícito
+      if (options?.actor) {
+        const actorRole = this.resolveActorRole(options.actor);
+        const actorBranchId =
+          options.actor?.branchId || options.actor?.assignedBranchId || null;
+        this.validateBranchScope(
+          actorRole,
+          actorBranchId,
+          order.delivery?.branchId || null,
+        );
+        this.validateRoleStatusTransition(
+          actorRole,
+          order.status,
+          OrderStatus.CANCELLED,
+        );
       }
 
       // 2. Idempotencia: Si la orden ya se encuentra en estado CANCELLED, retornar de forma idempotente
@@ -5089,12 +5234,25 @@ export class OrdersService {
         });
       }
 
-      // 4. Según paymentMethod: restituir stock físico (CARD) o liberar reservas (PAY_AT_STORE)
+      // 4. Según paymentMethod: delegar CUBO al coordinador o restituir stock físico (CARD) / liberar reservas (PAY_AT_STORE)
       const payment =
         order.payment ||
         (typeof tx.findOne === 'function'
           ? await tx.findOne(Payment, { where: { orderId: order.id } })
           : null);
+
+      const isCubo =
+        payment?.paymentMethod === PaymentMethod.CUBO ||
+        payment?.provider === PaymentProvider.CUBO;
+      if (isCubo) {
+        const coordRes = await this.getCancellationCoordinator().cancelOrder(
+          order,
+          tx,
+          options?.actor || { id: options?.changedById, roles: ['ADMIN'] },
+          options?.notes,
+        );
+        return coordRes.order;
+      }
       const isCard =
         (order as any).paymentMethod === PaymentMethod.CARD ||
         payment?.paymentMethod === PaymentMethod.CARD;

@@ -61,7 +61,7 @@ describe('AdminOrdersController', () => {
       expect(ordersService.updateStatusByOrderNumber).toHaveBeenCalledWith(
         'A7K29P4Q',
         updateDto,
-        'admin-uuid-123',
+        { id: 'admin-uuid-123' },
       );
       expect(result).toEqual(mockResult);
     });

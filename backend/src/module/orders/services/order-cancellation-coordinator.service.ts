@@ -45,6 +45,7 @@ export interface CancellationResult {
 export interface CancellationOptions {
   simulateGateway?: 'SUCCESS' | 'FAIL' | 'PENDING';
   refundIdempotencyKey?: string;
+  gatewayRefundConfirmation?: { refundReference: string };
 }
 
 @Injectable()
@@ -337,20 +338,27 @@ export class OrderCancellationCoordinatorService {
             `Solicitud de reembolso por cancelación de pedido ${order.orderNumber || order.id}`;
 
           const simulation = options?.simulateGateway;
+          const gatewayRef = options?.gatewayRefundConfirmation?.refundReference?.trim();
           if (simulation === 'FAIL') {
             payment.status = PaymentStatus.REFUND_FAILED;
             payment.refundFailedReason =
               'Pasarela externa rechazó el reembolso: Fondos insuficientes en cuenta de liquidación (Error 502)';
             paymentUpdatedStatus = PaymentStatus.REFUND_FAILED;
-          } else if (simulation === 'PENDING') {
-            payment.status = PaymentStatus.REFUND_PENDING;
-            paymentUpdatedStatus = PaymentStatus.REFUND_PENDING;
-          } else {
+          } else if (
+            gatewayRef &&
+            !gatewayRef.toUpperCase().startsWith('GW_RF_')
+          ) {
             payment.status = PaymentStatus.REFUNDED;
-            payment.refundReference = `gw_rf_${activeCorrelationId.substring(0, 8).toUpperCase()}`;
+            payment.refundReference = gatewayRef;
             payment.refundedAt = new Date();
             payment.refundFailedReason = null;
             paymentUpdatedStatus = PaymentStatus.REFUNDED;
+          } else {
+            // Sin confirmación real de pasarela, jamás simular REFUNDED ni referencias gw_rf_*
+            payment.status = PaymentStatus.REFUND_PENDING;
+            payment.refundReference = null;
+            payment.refundedAt = null;
+            paymentUpdatedStatus = PaymentStatus.REFUND_PENDING;
           }
           payment.externalReference = payment.externalReference || activeCorrelationId;
           await tx.save(Payment, payment);
