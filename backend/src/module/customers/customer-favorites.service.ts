@@ -6,7 +6,14 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In, LessThan, MoreThan } from 'typeorm';
+import {
+  Repository,
+  DataSource,
+  EntityManager,
+  In,
+  LessThan,
+  MoreThan,
+} from 'typeorm';
 import { CustomerFavorite } from './entities/customer-favorite.entity';
 import { Product } from '../products/entities/product.entity';
 import { Branch } from '../branches/entities/branch.entity';
@@ -331,8 +338,12 @@ export class CustomerFavoritesService {
    */
   async handleCustomerDeletion(
     customerId: string,
+    manager?: EntityManager,
   ): Promise<{ deletedFavoritesCount: number }> {
-    const result = await this.favoriteRepository.delete({ customerId });
+    const repo = manager
+      ? manager.getRepository(CustomerFavorite)
+      : this.favoriteRepository;
+    const result = await repo.delete({ customerId });
     const deletedFavoritesCount = result.affected ?? 0;
 
     this.logger.log(

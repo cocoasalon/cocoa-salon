@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ConflictException,
@@ -116,6 +117,27 @@ export class SuppliersService {
         throw new ConflictException(
           `Ya existe otro proveedor con el nombre "${updateSupplierDto.name}"`,
         );
+      }
+    }
+
+    const requiredFields = [
+      'name',
+      'contactName',
+      'phone',
+      'email',
+      'address',
+    ] as const;
+    for (const field of requiredFields) {
+      const value = (updateSupplierDto as Record<string, unknown>)[field];
+      if (value !== undefined) {
+        if (
+          value === null ||
+          (typeof value === 'string' && value.trim() === '')
+        ) {
+          throw new BadRequestException(
+            `El campo obligatorio "${field}" no puede ser nulo ni vacío`,
+          );
+        }
       }
     }
 

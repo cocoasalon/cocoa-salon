@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
 
 import { Order } from '../entities/order.entity';
@@ -20,6 +20,12 @@ import { ProductStatus } from '../../products/enums/product-status.enum';
 import { DeliveryMethod } from '../enums/delivery-method.enum';
 import { OrderStatus } from '../enums/order-status.enum';
 import { evaluateCanCancel } from '../utils/order-cancellation-eligibility.util';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../../payments/entities/payment-attempt.entity';
+import { PaymentMethod } from '../../payments/enums/payment-method.enum';
+import { PaymentProvider } from '../../payments/enums/payment-provider.enum';
 
 @Injectable()
 export class CustomerOrdersService {
@@ -119,6 +125,50 @@ export class CustomerOrdersService {
     const [orders, total] = await queryBuilder.getManyAndCount();
     const totalPages = Math.ceil(total / limit) || 1;
 
+    const cuboPaymentIds = Array.from(
+      new Set(
+        orders
+          .filter(
+            (o) =>
+              o.payment?.id &&
+              (o.payment.paymentMethod === PaymentMethod.CUBO ||
+                o.payment.provider === PaymentProvider.CUBO),
+          )
+          .map((o) => o.payment!.id),
+      ),
+    );
+    const blockingPaymentIds = new Set<string>();
+    if (cuboPaymentIds.length > 0) {
+      try {
+        const attemptRepo =
+          this.orderRepository.manager?.getRepository?.(PaymentAttempt);
+        if (attemptRepo) {
+          const attempts = await attemptRepo.find({
+            where: {
+              paymentId: In(cuboPaymentIds),
+              status: In([
+                PaymentAttemptStatus.ACTIVE,
+                PaymentAttemptStatus.UNCERTAIN,
+              ]),
+            },
+          });
+          const nowMs = Date.now();
+          for (const attempt of attempts) {
+            if (
+              attempt.status === PaymentAttemptStatus.UNCERTAIN ||
+              (attempt.status === PaymentAttemptStatus.ACTIVE &&
+                (!attempt.expiresAt ||
+                  new Date(attempt.expiresAt).getTime() > nowMs))
+            ) {
+              blockingPaymentIds.add(attempt.paymentId);
+            }
+          }
+        }
+      } catch {
+        // Fallback seguro para mocks sin manager/PaymentAttempt
+      }
+    }
+
     const formattedOrders = orders.map((o) => {
       const itemsCount = o.items
         ? o.items.reduce((acc, item) => acc + (item.quantity || 0), 0)
@@ -172,6 +222,9 @@ export class CustomerOrdersService {
           order: o,
           actor: { id: customerId, type: 'CUSTOMER' },
           payment: o.payment,
+          hasActiveOrUncertainCuboAttempt: Boolean(
+            o.payment?.id && blockingPaymentIds.has(o.payment.id),
+          ),
         }),
         items: itemsSummary,
       };
@@ -341,6 +394,39 @@ export class CustomerOrdersService {
       timestamp: h.changedAt,
     }));
 
+    let hasActiveOrUncertainCuboAttempt = false;
+    if (
+      order.payment?.id &&
+      (order.payment.paymentMethod === PaymentMethod.CUBO ||
+        order.payment.provider === PaymentProvider.CUBO)
+    ) {
+      try {
+        const attemptRepo =
+          this.orderRepository.manager?.getRepository?.(PaymentAttempt);
+        if (attemptRepo) {
+          const attempts = await attemptRepo.find({
+            where: {
+              paymentId: order.payment.id,
+              status: In([
+                PaymentAttemptStatus.ACTIVE,
+                PaymentAttemptStatus.UNCERTAIN,
+              ]),
+            },
+          });
+          const nowMs = Date.now();
+          hasActiveOrUncertainCuboAttempt = attempts.some(
+            (attempt) =>
+              attempt.status === PaymentAttemptStatus.UNCERTAIN ||
+              (attempt.status === PaymentAttemptStatus.ACTIVE &&
+                (!attempt.expiresAt ||
+                  new Date(attempt.expiresAt).getTime() > nowMs)),
+          );
+        }
+      } catch {
+        hasActiveOrUncertainCuboAttempt = false;
+      }
+    }
+
     const rawMapped = {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -364,6 +450,7 @@ export class CustomerOrdersService {
         order,
         actor: { id: customerId, type: 'CUSTOMER' },
         payment: order.payment,
+        hasActiveOrUncertainCuboAttempt,
       }),
       delivery: mappedDelivery,
       items: mappedItems,

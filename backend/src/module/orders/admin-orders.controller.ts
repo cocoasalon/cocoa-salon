@@ -72,8 +72,9 @@ export class AdminOrdersController {
   findOneUnifiedSale(
     @Param('channel') channel: 'ECOMMERCE' | 'POS',
     @Param('id') id: string,
+    @Req() req?: any,
   ) {
-    return this.ordersService.findOneUnifiedSale(channel, id);
+    return this.ordersService.findOneUnifiedSale(channel, id, req?.user);
   }
 
   @Get('outbox/failed')
