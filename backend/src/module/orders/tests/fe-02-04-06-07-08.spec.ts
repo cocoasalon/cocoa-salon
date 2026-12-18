@@ -7,8 +7,12 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { Customer } from '../../customers/entities/customer.entity';
+import { CustomerFavorite } from '../../customers/entities/customer-favorite.entity';
+import { CustomerFavoritesService } from '../../customers/customer-favorites.service';
 import { CustomersService } from '../../customers/customers.service';
 import { EcommerceAuthSession } from '../../customers/entities/ecommerce-auth-session.entity';
+import { AdminOrdersController } from '../admin-orders.controller';
+import { CustomerOrdersService } from '../services/customer-orders.service';
 import { InventoryService } from '../../inventory/inventory.service';
 import { Product } from '../../products/entities/product.entity';
 import { ProductStatus } from '../../products/enums/product-status.enum';
@@ -19,8 +23,10 @@ import { UpdateSupplierDto } from '../../suppliers/dto/update-supplier.dto';
 import { Supplier } from '../../suppliers/entities/supplier.entity';
 import { SuppliersService } from '../../suppliers/suppliers.service';
 import { Payment } from '../../payments/entities/payment.entity';
-import { PaymentAttempt } from '../../payments/entities/payment-attempt.entity';
-import { PaymentAttemptStatus } from '../../payments/enums/payment-attempt-status.enum';
+import {
+  PaymentAttempt,
+  PaymentAttemptStatus,
+} from '../../payments/entities/payment-attempt.entity';
 import { PaymentMethod } from '../../payments/enums/payment-method.enum';
 import { PaymentStatus } from '../../payments/enums/payment-status.enum';
 import { Order } from '../entities/order.entity';
@@ -102,7 +108,12 @@ describe('FE-02, FE-04, FE-06, FE-07 y FE-08: Contratos Backend Frontend', () =>
     } as Supplier;
     const supplierRepo = {
       findOne: jest.fn().mockResolvedValue(existingSupplier),
-      merge: jest.fn((entity: any, dto: any) => Object.assign(entity, dto)),
+      merge: jest.fn((entity: any, dto: any) => {
+        for (const [k, v] of Object.entries(dto)) {
+          if (v !== undefined) entity[k] = v;
+        }
+        return entity;
+      }),
       save: jest.fn(async (entity: any) => entity),
     } as any;
     const svc = new SuppliersService(supplierRepo, {} as any);
@@ -764,5 +775,220 @@ describe('FE-02, FE-04, FE-06, FE-07 y FE-08: Contratos Backend Frontend', () =>
     });
     const counterSale = posAll.data.items.find((i) => i.reference === 'SALE-N1');
     expect(counterSale?.customerName).toBe('Cliente Mostrador POS');
+  });
+
+  it('FE-02 PATCH estricto: rechaza null/vacíos en campos obligatorios pero permite omitirlos o limpiar fiscales con null', async () => {
+    for (const field of ['name', 'contactName', 'phone', 'email', 'address']) {
+      for (const badVal of [null, '', '   ']) {
+        const dto = plainToInstance(UpdateSupplierDto, { [field]: badVal });
+        const errs = await validate(dto);
+        expect(errs.length).toBeGreaterThan(0);
+      }
+    }
+
+    const partialValid = plainToInstance(UpdateSupplierDto, { nrc: null });
+    expect(await validate(partialValid)).toHaveLength(0);
+    expect(partialValid.nrc).toBeNull();
+
+    const supplierRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'sup-def-1',
+        name: 'Histórico S.A.',
+        contactName: 'Contacto',
+        phone: '+50370000000',
+        email: 'hist@cocoa.com',
+        address: 'San Salvador',
+      }),
+      merge: jest.fn((e: any, d: any) => Object.assign(e, d)),
+      save: jest.fn(async (e: any) => e),
+    } as any;
+    const svc = new SuppliersService(supplierRepo, {} as any);
+
+    await expect(
+      svc.update('sup-def-1', { contactName: null } as any),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      svc.update('sup-def-1', { address: '   ' } as any),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('FE-06 Transacción favoritos: handleCustomerDeletion recibe EntityManager tx y hace rollback si falla anonimización', async () => {
+    const txFavDelete = jest.fn().mockResolvedValue({ affected: 3 });
+    const tx = {
+      softDelete: jest.fn().mockResolvedValue({ affected: 1 }),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      getRepository: jest.fn((cls: any) => {
+        if (cls === CustomerFavorite) return { delete: txFavDelete };
+        return {};
+      }),
+      update: jest.fn().mockRejectedValue(new Error('ANONYMIZE_ROLLBACK')),
+    } as any;
+
+    const favSvc = new CustomerFavoritesService(
+      { delete: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const customerRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'cust-fav-tx',
+        passwordHash: 'hash',
+        isActive: true,
+        deletedAt: null,
+        credentialVersion: 0,
+      }),
+      manager: {
+        getRepository: jest.fn(() => ({ find: jest.fn().mockResolvedValue([]) })),
+        transaction: jest.fn(async (cb: any) => cb(tx)),
+      },
+    } as any;
+
+    const svc = new CustomersService(
+      customerRepo,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { comparePassword: jest.fn().mockResolvedValue(true) } as any,
+      undefined,
+      favSvc,
+    );
+
+    await expect(
+      svc.deleteOwnAccount('cust-fav-tx', { password: 'ok' }),
+    ).rejects.toThrow('ANONYMIZE_ROLLBACK');
+
+    expect(tx.getRepository).toHaveBeenCalledWith(CustomerFavorite);
+    expect(txFavDelete).toHaveBeenCalledWith({ customerId: 'cust-fav-tx' });
+  });
+
+  it('FE-07 canCancel coherente con intentos Cubo ACTIVE/UNCERTAIN y propagación de req.user desde detalle unificado', async () => {
+    const futureDate = new Date(Date.now() + 60 * 60 * 1000);
+    const activeCuboOrder = {
+      id: 'ord-cubo-act',
+      orderNumber: 'CUBOACT1',
+      customerId: 'cust-c1',
+      status: OrderStatus.PENDING,
+      deliveryMethod: DeliveryMethod.HOME_DELIVERY,
+      totalAmount: '40.00',
+      createdAt: new Date(),
+      items: [],
+      statusHistory: [],
+      payment: { id: 'pay-act-1', paymentMethod: PaymentMethod.CUBO },
+    } as unknown as Order;
+
+    const freeCuboOrder = {
+      ...activeCuboOrder,
+      id: 'ord-cubo-free',
+      orderNumber: 'CUBOFRE1',
+      payment: { id: 'pay-free-1', paymentMethod: PaymentMethod.CUBO },
+    } as unknown as Order;
+
+    const qb = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getManyAndCount: jest
+        .fn()
+        .mockResolvedValue([[activeCuboOrder, freeCuboOrder], 2]),
+    };
+
+    const attemptRepo = {
+      find: jest.fn(async (opts: any) => {
+        const pid = opts?.where?.paymentId;
+        if (pid === 'pay-act-1' || pid?._value?.includes('pay-act-1')) {
+          return [
+            {
+              paymentId: 'pay-act-1',
+              status: PaymentAttemptStatus.ACTIVE,
+              expiresAt: futureDate,
+            },
+          ];
+        }
+        return [];
+      }),
+    };
+
+    const custOrdersSvc = new CustomerOrdersService(
+      {
+        createQueryBuilder: jest.fn(() => qb),
+        findOne: jest.fn().mockResolvedValue(activeCuboOrder),
+        manager: {
+          getRepository: jest.fn((cls: any) =>
+            cls === PaymentAttempt ? attemptRepo : {},
+          ),
+        },
+      } as any,
+      { exists: jest.fn().mockResolvedValue(true) } as any,
+    );
+
+    const listRes = await custOrdersSvc.findAllByCustomer('cust-c1', {
+      page: 1,
+      limit: 10,
+    } as any);
+    expect(listRes.orders[0].canCancel).toBe(false);
+    expect(listRes.orders[1].canCancel).toBe(true);
+
+    const detailRes = await custOrdersSvc.findOneByOrderNumber(
+      'CUBOACT1',
+      { id: 'cust-c1', type: 'CUSTOMER' },
+    );
+    expect(detailRes.canCancel).toBe(false);
+
+    // findOneForAdmin y detalle unificado con req.user propagado
+    const ordersSvc = new OrdersService(
+      {
+        findOne: jest.fn().mockResolvedValue(activeCuboOrder),
+        manager: {
+          getRepository: jest.fn((cls: any) => {
+            if (cls === Payment) {
+              return {
+                findOne: jest.fn().mockResolvedValue(activeCuboOrder.payment),
+              };
+            }
+            if (cls === PaymentAttempt) {
+              return attemptRepo;
+            }
+            return {};
+          }),
+        },
+      } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const adminCuboDetail = await ordersSvc.findOneForAdmin('CUBOACT1', {
+      id: 'admin-1',
+      roles: ['ADMIN'],
+    });
+    expect(adminCuboDetail.data.canCancel).toBe(false);
+
+    const mockOrdersSvc = {
+      findOneUnifiedSale: jest.fn().mockResolvedValue({ success: true }),
+    } as any;
+    const adminCtrl = new AdminOrdersController(mockOrdersSvc);
+    const reqUser = { id: 'cajero-1', roles: ['CAJERO'], branchId: 'b-1' };
+    await adminCtrl.findOneUnifiedSale('ECOMMERCE', 'CUBOACT1', {
+      user: reqUser,
+    });
+    expect(mockOrdersSvc.findOneUnifiedSale).toHaveBeenCalledWith(
+      'ECOMMERCE',
+      'CUBOACT1',
+      reqUser,
+    );
   });
 });

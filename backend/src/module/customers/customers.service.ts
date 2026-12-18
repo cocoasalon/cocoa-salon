@@ -1368,7 +1368,7 @@ export class CustomersService {
         await tx.delete(EcommerceAuthSession, { customerId });
 
         const favResult = this.favoritesService
-          ? await this.favoritesService.handleCustomerDeletion(customerId)
+          ? await this.favoritesService.handleCustomerDeletion(customerId, tx)
           : { deletedFavoritesCount: 0 };
 
         // Anonimizar PII en la fila dada de baja dentro de la misma transacción

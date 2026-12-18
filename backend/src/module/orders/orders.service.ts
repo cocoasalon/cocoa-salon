@@ -424,7 +424,13 @@ export class OrdersService {
               ]),
             },
           });
-        hasActiveOrUncertainAttempt = blockingAttempts.length > 0;
+        const nowMs = Date.now();
+        hasActiveOrUncertainAttempt = blockingAttempts.some(
+          (a) =>
+            a.status === PaymentAttemptStatus.UNCERTAIN ||
+            (a.status === PaymentAttemptStatus.ACTIVE &&
+              (!a.expiresAt || new Date(a.expiresAt).getTime() > nowMs)),
+        );
         hasUncertainAttempt = blockingAttempts.some(
           (a) => a.status === PaymentAttemptStatus.UNCERTAIN,
         );
@@ -713,7 +719,11 @@ export class OrdersService {
     };
   }
 
-  async findOneUnifiedSale(channel: 'ECOMMERCE' | 'POS', id: string) {
+  async findOneUnifiedSale(
+    channel: 'ECOMMERCE' | 'POS',
+    id: string,
+    actor?: any,
+  ) {
     if (channel === 'POS') {
       const saleRepo = this.orderRepository.manager.getRepository(Sale);
       const sale = await saleRepo.findOne({
@@ -779,7 +789,7 @@ export class OrdersService {
       };
     }
 
-    const ecom = await this.findOneForAdmin(id);
+    const ecom = await this.findOneForAdmin(id, actor);
     return {
       ...ecom,
       data: {
