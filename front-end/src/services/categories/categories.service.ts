@@ -1,3 +1,5 @@
+import { API_BASE_URL } from "@/config/api";
+
 export type PublicCategory = {
   id: number;
   name: string;
@@ -5,7 +7,7 @@ export type PublicCategory = {
 
 export async function getPublicCategories(signal?: AbortSignal) {
   const response = await fetch(
-    "/api/public/categories",
+    `${API_BASE_URL}/ecommerce/categories?publishedOnly=true`,
     { signal },
   );
 

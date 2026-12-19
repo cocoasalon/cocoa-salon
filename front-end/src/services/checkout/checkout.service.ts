@@ -70,7 +70,7 @@ export async function getCheckoutPreview(
       ...(data.items ? { items: data.items } : {}),
       contact: data.contact,
       delivery: mapDelivery(data),
-      paymentMethod: "CUBO",
+      paymentMethod: data.paymentMethod,
     },
   });
 
@@ -104,7 +104,7 @@ export async function createCheckout(
     contact: data.contact,
     delivery: mapDelivery(data),
     saveAddress: data.saveAddress,
-    paymentMethod: "CUBO",
+    paymentMethod: data.paymentMethod,
   };
 
   try {

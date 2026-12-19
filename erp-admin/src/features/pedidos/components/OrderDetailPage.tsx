@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { ArrowLeft, MapPin, PackageCheck } from "lucide-react";
-import { cancelOrder, getOrder, updateOrderStatus } from "@/features/pedidos/services/orders.service";
+import { cancelOrder, confirmStorePayment, getOrder, updateOrderStatus } from "@/features/pedidos/services/orders.service";
 import type { AdminOrderDetail, OrderStatus } from "@/features/pedidos/types/orders";
 import { getOrderStatusTransitions, statusColors, statusLabels as labels } from "@/features/pedidos/constants/order-status";
 import { isPosSale, saleChannelLabel, saleDeliveryLabel, saleStatusPresentation } from "@/features/pedidos/constants/sales";
@@ -108,12 +108,10 @@ export default function VentaDetailPage() {
     try {
       if (selectedStatus === "CANCELLED") {
         await cancelOrder(order.id, cancellationNotes);
+      } else if (requiresPaymentConfirmation) {
+        await confirmStorePayment(order.orderNumber);
       } else {
-        await updateOrderStatus(
-          order.orderNumber,
-          selectedStatus,
-          requiresPaymentConfirmation ? { confirmPayment: true } : undefined,
-        );
+        await updateOrderStatus(order.orderNumber, selectedStatus);
       }
       setShowCancellation(false);
       await load();

@@ -93,8 +93,8 @@ export type CheckoutRequest =
 
 export interface Order {
   orderId: string;
-  attemptId: string;
-  linkStatus: "GENERATING" | "AVAILABLE";
+  attemptId: string | null;
+  linkStatus: "GENERATING" | "AVAILABLE" | null;
   paymentUrl: string | null;
   expiresAt: string | null;
   orderNumber: string;

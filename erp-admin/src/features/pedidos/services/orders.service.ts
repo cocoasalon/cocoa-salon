@@ -134,6 +134,15 @@ export async function updateOrderStatus(
   await readJson(response);
 }
 
+export async function confirmStorePayment(orderNumber: string): Promise<void> {
+  const response = await fetch(`/api/orders/${encodeURIComponent(orderNumber)}/confirm-store-payment`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ markDelivered: true }),
+  });
+  await readJson(response);
+}
+
 export async function cancelOrder(orderId: string, notes: string): Promise<void> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) {
     throw new Error("No se pudo identificar el pedido. Actualiza sus datos e inténtalo de nuevo.");

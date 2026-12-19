@@ -15,6 +15,7 @@ import type {
   CheckoutRequest,
   CheckoutPreviewRequest,
   CheckoutPreviewResponse,
+  PaymentMethod,
 } from "@/types/checkout/checkout.types";
 
 
@@ -34,6 +35,7 @@ import LegalAcceptanceFields from "@/features/legal-acceptance/LegalAcceptanceFi
 import { LEGAL_ACCEPTANCE_REQUIRED_EVENT, LEGAL_DOCUMENT_TYPES } from "@/features/legal-acceptance/legal-acceptance";
 import { useLegalAcceptances } from "@/features/legal-acceptance/useLegalAcceptances";
 import {
+  clearBuyNowSelection,
   readBuyNowSelection,
 } from "@/lib/buy-now";
 import type { BuyNowSelection } from "@/lib/buy-now";
@@ -44,6 +46,8 @@ const STEP_ORDER: CheckoutStep[] = [
   "shipping",
   "payment",
 ];
+
+const isCuboAvailable = process.env.NEXT_PUBLIC_CUBO_ENABLED === "true";
 
 const STEP_TITLES: Record<CheckoutStep, string> = {
   contact: "Contacto",
@@ -74,6 +78,12 @@ export default function CheckoutPage() {
   const [deliveryType, setDeliveryType] = useState<
     "HOME_DELIVERY" | "STORE_PICKUP"
   >("HOME_DELIVERY");
+  const [preferredPaymentMethod, setPreferredPaymentMethod] =
+    useState<PaymentMethod>("PAY_AT_STORE");
+  const paymentMethod = deliveryType === "STORE_PICKUP" &&
+    (!isCuboAvailable || preferredPaymentMethod === "PAY_AT_STORE")
+    ? "PAY_AT_STORE"
+    : "CUBO";
 
   const [contact, setContact] = useState<ContactData>({
     fullName: "",
@@ -247,8 +257,8 @@ export default function CheckoutPage() {
             branchId: shipping.branchId,
           },
 
-    paymentMethod: "CUBO",
-  }), [buyNowSelection, contact, deliveryType, shipping]);
+    paymentMethod,
+  }), [buyNowSelection, contact, deliveryType, shipping, paymentMethod]);
 
   const buyNowSubtotal = buyNowSelection
     ? buyNowSelection.originalUnitPrice * buyNowSelection.item.quantity
@@ -399,6 +409,10 @@ export default function CheckoutPage() {
   const handleFinalCheckout = async () => {
     if (submitting.current) return;
     if (!validateCheckoutDetails()) return;
+    if (paymentMethod === "CUBO" && !isCuboAvailable) {
+      showValidationError("El pago en línea todavía no está disponible. Selecciona retiro en tienda para pagar en local.", "payment");
+      return;
+    }
     submitting.current = true;
     setIsSubmitting(true);
     setCheckoutError(null);
@@ -412,7 +426,7 @@ export default function CheckoutPage() {
       const customerType = isAuthenticated
         ? ("REGISTERED" as const)
         : ("GUEST" as const);
-      const checkoutData = {
+      const checkoutData: Omit<CheckoutRequest, "source"> = {
         customerType,
         ...(!isAuthenticated ? { legalAcceptances: guestLegal.acceptances } : {}),
         contact,
@@ -428,7 +442,7 @@ export default function CheckoutPage() {
             : {
                 branchId: shipping.branchId,
               },
-        paymentMethod: "CUBO" as const,
+        paymentMethod,
         saveAddress: shipping.saveInfo,
       };
       const checkoutRequest: CheckoutRequest = buyNowSelection
@@ -446,6 +460,19 @@ export default function CheckoutPage() {
         checkoutRequest,
         idempotencyKey,
       );
+
+      if (response.paymentMethod === "PAY_AT_STORE") {
+        sessionStorage.setItem("cocoa_store_order", JSON.stringify({
+          orderNumber: response.orderNumber,
+          paymentDeadline: response.paymentDeadline,
+          total: response.total,
+          registered: isAuthenticated,
+        }));
+        if (buyNowSelection) clearBuyNowSelection();
+        sessionStorage.removeItem("woden_checkout_state");
+        router.replace("/checkout/confirmacion?method=store");
+        return;
+      }
 
       sessionStorage.setItem("cocoa_cubo_order", JSON.stringify({
         orderId: response.orderId,
@@ -582,6 +609,10 @@ export default function CheckoutPage() {
                       {checkoutStateRestored && (
                         <CheckoutPayment
                           onContinue={handleFinalCheckout}
+                          deliveryType={deliveryType}
+                          method={paymentMethod}
+                          cuboAvailable={isCuboAvailable}
+                          onMethodChange={setPreferredPaymentMethod}
                           isSubmitting={isSubmitting}
                         confirmationFields={!sessionIdentity && (
                           <LegalAcceptanceFields

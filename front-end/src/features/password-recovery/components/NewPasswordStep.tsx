@@ -1,6 +1,7 @@
 "use client";
 
-import { CheckCircle2, Circle, LockKeyhole } from "lucide-react";
+import { CheckCircle2, Circle, Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { useState } from "react";
 
 import type { RecoveryPasswordRequirements } from "@/features/password-recovery/lib/recovery-validation";
 
@@ -26,7 +27,9 @@ const rules = [
 ] as const;
 
 const inputClassName =
-  "h-12 w-full min-w-0 rounded-lg border border-brand-border bg-brand-surface pl-11 pr-4 text-sm text-brand-text-oscuro outline-none transition placeholder:text-brand-text-muted focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10 aria-invalid:border-brand-danger aria-invalid:focus:ring-brand-danger/10";
+  "h-12 w-full min-w-0 rounded-lg border border-brand-border bg-brand-surface pl-11 pr-12 text-sm text-brand-text-oscuro outline-none transition placeholder:text-brand-text-muted focus:border-brand-primary focus:ring-4 focus:ring-brand-primary/10 aria-invalid:border-brand-danger aria-invalid:focus:ring-brand-danger/10";
+
+const visibilityButtonClassName = "absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-lg text-brand-text-muted hover:text-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary";
 
 export default function NewPasswordStep({
   newPassword,
@@ -41,6 +44,9 @@ export default function NewPasswordStep({
   onConfirmPasswordChange,
   onSubmit,
 }: NewPasswordStepProps) {
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
+
   return (
     <>
       <p role="status" className="flex items-center gap-2 rounded-lg bg-brand-success-soft px-3 py-2 text-sm leading-5 text-brand-success">
@@ -70,7 +76,7 @@ export default function NewPasswordStep({
             <input
               id="recovery-password"
               name="newPassword"
-              type="password"
+              type={showPassword ? "text" : "password"}
               autoComplete="new-password"
               required
               minLength={8}
@@ -83,6 +89,15 @@ export default function NewPasswordStep({
               className={inputClassName}
             />
             <LockKeyhole className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-brand-text-muted" aria-hidden="true" />
+            <button
+              type="button"
+              aria-label={showPassword ? "Ocultar nueva contraseña" : "Mostrar nueva contraseña"}
+              onClick={() => setShowPassword((visible) => !visible)}
+              className={visibilityButtonClassName}
+              disabled={isResetting || isComplete}
+            >
+              {showPassword ? <EyeOff className="size-[18px]" aria-hidden="true" /> : <Eye className="size-[18px]" aria-hidden="true" />}
+            </button>
           </div>
         </div>
 
@@ -94,7 +109,7 @@ export default function NewPasswordStep({
           <input
             id="recovery-confirm-password"
             name="confirmPassword"
-            type="password"
+            type={showConfirmation ? "text" : "password"}
             autoComplete="new-password"
             required
             maxLength={100}
@@ -107,6 +122,15 @@ export default function NewPasswordStep({
             aria-describedby={confirmationError ? "recovery-confirm-error" : undefined}
           />
             <LockKeyhole className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-brand-text-muted" aria-hidden="true" />
+            <button
+              type="button"
+              aria-label={showConfirmation ? "Ocultar confirmación de contraseña" : "Mostrar confirmación de contraseña"}
+              onClick={() => setShowConfirmation((visible) => !visible)}
+              className={visibilityButtonClassName}
+              disabled={isResetting || isComplete}
+            >
+              {showConfirmation ? <EyeOff className="size-[18px]" aria-hidden="true" /> : <Eye className="size-[18px]" aria-hidden="true" />}
+            </button>
           </div>
           {confirmationError ? (
             <p id="recovery-confirm-error" role="alert" className="mt-2 text-xs text-brand-danger">
