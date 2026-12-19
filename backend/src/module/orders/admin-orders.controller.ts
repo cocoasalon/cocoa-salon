@@ -238,6 +238,38 @@ export class AdminOrdersController {
     });
   }
 
+  @Post(':orderNumber/confirm-store-payment')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('orders:update')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Confirmar atómicamente pago presencial PAY_AT_STORE desde ERP (BE-01)',
+    description:
+      'Aprueba un pago PAY_AT_STORE pendiente validando sucursal del actor, reservas activas sin expirar, consumo único de stock, métricas de cliente y outbox. Bloqueado estrictamente para pagos CUBO.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Pago presencial confirmado y reservas consumidas (o idempotente si ya aprobado).',
+  })
+  @ApiForbiddenResponse({
+    type: OrderErrorResponseDto,
+    description:
+      'Sucursal incompatible (FORBIDDEN_BRANCH_MISMATCH) o intento de aprobación manual sobre CUBO (CUBO_MANUAL_APPROVAL_FORBIDDEN).',
+  })
+  @ApiResponse({
+    status: 409,
+    type: OrderErrorResponseDto,
+    description: 'Reservas expiradas o ausentes (RESERVATION_EXPIRED_OR_MISSING).',
+  })
+  confirmStorePayment(
+    @Param('orderNumber') orderNumber: string,
+    @Body()
+    body: { paymentReference?: string; markDelivered?: boolean; notes?: string } = {},
+    @Req() req?: any,
+  ) {
+    return this.ordersService.confirmStorePayment(orderNumber, req?.user, body);
+  }
+
   @Patch(':orderNumber/cancel-pickup')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('orders:update')

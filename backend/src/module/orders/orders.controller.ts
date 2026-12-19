@@ -53,13 +53,13 @@ export class OrdersController {
   @ApiResponse({
     status: 201,
     description:
-      'Orden y pago Cubo creados en estado PENDING. Devuelve orderId, orderNumber, paymentMethod (CUBO), paymentStatus (PENDING), attemptId, linkStatus (GENERATING|AVAILABLE), paymentUrl (solo cuando está persistido) y expiresAt.',
+      'Orden y pago creados en estado PENDING. Para CUBO devuelve attemptId, linkStatus (GENERATING|AVAILABLE), paymentUrl y expiresAt; para PAY_AT_STORE (solo STORE_PICKUP) crea reserva con paymentDeadline sin invocar Cubo.',
   })
   @ApiResponse({
     status: 400,
     type: OrderErrorResponseDto,
     description:
-      'Error por clave de idempotencia ausente/inválida, método de pago no permitido (PAYMENT_METHOD_NOT_ALLOWED: solo CUBO es admitido), datos de contacto inválidos (INVALID_CONTACT_PHONE) o formato de datos no permitido',
+      'Error por clave de idempotencia ausente/inválida, método de pago no permitido (PAYMENT_METHOD_NOT_ALLOWED, PAY_AT_STORE_REQUIRES_STORE_PICKUP), datos de contacto inválidos (INVALID_CONTACT_PHONE) o formato de datos no permitido',
   })
   @ApiResponse({
     status: 409,
