@@ -35,6 +35,7 @@ import { OrderEventsPublisherService } from './services/order-events-publisher.s
 import { OrderOutboxService } from './services/order-outbox.service';
 import { evaluateCanCancel } from './utils/order-cancellation-eligibility.util';
 import {
+  ORDER_PAYMENT_APPROVED,
   ORDER_RECEIVED_PENDING_PAYMENT,
   ORDER_STATUS_CHANGED,
 } from './constants/order-events.constants';
@@ -818,15 +819,26 @@ export class OrdersService {
     } = createOrderDto;
 
     const rawCreate = createOrderDto as Record<string, any>;
+    const createPaymentMethod = rawCreate.paymentMethod ?? PaymentMethod.CUBO;
     if (
-      (rawCreate.paymentMethod !== undefined &&
-        rawCreate.paymentMethod !== PaymentMethod.CUBO) ||
+      (createPaymentMethod !== PaymentMethod.CUBO &&
+        createPaymentMethod !== PaymentMethod.PAY_AT_STORE) ||
       rawCreate.card !== undefined ||
       rawCreate.simulateSuccess !== undefined
     ) {
       throw new BadRequestException({
         code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
-        message: 'El único método de pago permitido en e-commerce es CUBO',
+        message: 'Método de pago no permitido en e-commerce',
+      });
+    }
+    if (
+      createPaymentMethod === PaymentMethod.PAY_AT_STORE &&
+      deliveryMethod !== DeliveryMethod.PICKUP
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAY_AT_STORE_REQUIRES_STORE_PICKUP,
+        message:
+          'El pago en local (PAY_AT_STORE) solo está permitido para retiro en tienda (STORE_PICKUP)',
       });
     }
 
@@ -1209,9 +1221,12 @@ export class OrdersService {
     } = checkoutDto;
     const rawDto = checkoutDto as Record<string, any>;
     const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
+    const isAllowedCheckoutMethod =
+      paymentMethod === PaymentMethod.CUBO ||
+      paymentMethod === PaymentMethod.PAY_AT_STORE;
 
     if (
-      paymentMethod !== PaymentMethod.CUBO ||
+      !isAllowedCheckoutMethod ||
       rawDto.card !== undefined ||
       rawDto.simulateSuccess !== undefined ||
       rawDto.cardNumber !== undefined ||
@@ -1220,7 +1235,18 @@ export class OrdersService {
     ) {
       throw new BadRequestException({
         code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
-        message: 'El único método de pago permitido en e-commerce es CUBO',
+        message: 'Método de pago no permitido en e-commerce',
+      });
+    }
+
+    if (
+      paymentMethod === PaymentMethod.PAY_AT_STORE &&
+      delivery?.deliveryType !== DeliveryType.STORE_PICKUP
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAY_AT_STORE_REQUIRES_STORE_PICKUP,
+        message:
+          'El pago en local (PAY_AT_STORE) solo está permitido para retiro en tienda (STORE_PICKUP)',
       });
     }
 
@@ -1551,11 +1577,21 @@ export class OrdersService {
           });
         }
 
-        // Ventana provisional conservadora para flujo Cubo (no usa la ventana de 72h de PAY_AT_STORE)
-        const paymentDeadline = new Date(
-          Date.now() +
-            CHECKOUT_CONFIG.CUBO_PROVISIONAL_RESERVATION_MINUTES * 60 * 1000,
-        );
+        // Ventana de reserva: 72h para PAY_AT_STORE (retiro en tienda) o ventana provisional para CUBO
+        const paymentDeadline =
+          paymentMethod === PaymentMethod.PAY_AT_STORE
+            ? new Date(
+                Date.now() +
+                  CHECKOUT_CONFIG.PAY_AT_STORE_RESERVATION_HOURS *
+                    3600 *
+                    1000,
+              )
+            : new Date(
+                Date.now() +
+                  CHECKOUT_CONFIG.CUBO_PROVISIONAL_RESERVATION_MINUTES *
+                    60 *
+                    1000,
+              );
 
         // Validación y resolución estricta de la sucursal dentro de la transacción final
         let pickupBranch: Branch | null = null;
@@ -2074,8 +2110,11 @@ export class OrdersService {
           const loaded = loadedItemsData[idx];
           const { product, inventory, inventoryDetail, itemDto } = loaded;
 
-          if (paymentMethod === PaymentMethod.CUBO) {
-            // Pago pendiente CUBO -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante (sin fallback por color)
+          if (
+            paymentMethod === PaymentMethod.CUBO ||
+            paymentMethod === PaymentMethod.PAY_AT_STORE
+          ) {
+            // Pago pendiente (CUBO o PAY_AT_STORE) -> Reserva atómica por línea vinculada a OrderItem, sucursal y variante (sin descontar stock físico)
             const matchingOrderItem =
               savedOrder.items?.[idx] ??
               savedOrder.items?.find((oi) => oi.sku === inventoryDetail.sku);
@@ -2217,11 +2256,12 @@ export class OrdersService {
         }
         await tx.save(OrderDelivery, orderDelivery);
 
-        // K. Crear pago asociado exclusivo CUBO en estado PENDING (sin PAN, CVV, simulación ni aprobación anticipada)
+        // K. Crear pago asociado (CUBO o PAY_AT_STORE) en estado PENDING (sin PAN, CVV, simulación ni aprobación anticipada)
+        const isCuboFlow = paymentMethod === PaymentMethod.CUBO;
         const payment = tx.create(Payment, {
           orderId: savedOrder.id,
-          paymentMethod: PaymentMethod.CUBO,
-          provider: PaymentProvider.CUBO,
+          paymentMethod,
+          provider: isCuboFlow ? PaymentProvider.CUBO : undefined,
           amount: savedOrder.totalAmount,
           currency: 'USD',
           status: PaymentStatus.PENDING,
@@ -2234,19 +2274,22 @@ export class OrdersService {
         });
         const savedPayment = await tx.save(Payment, payment);
 
-        // K2. Persistir PaymentAttempt inicial PENDING dentro de la misma transacción local pre-red
-        const expectedAmountCents = new Decimal(savedOrder.totalAmount)
-          .mul(100)
-          .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-          .toNumber();
+        // K2. Persistir PaymentAttempt inicial PENDING únicamente para CUBO
+        let savedAttempt: PaymentAttempt | null = null;
+        if (isCuboFlow) {
+          const expectedAmountCents = new Decimal(savedOrder.totalAmount)
+            .mul(100)
+            .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+            .toNumber();
 
-        const initialAttempt = tx.create(PaymentAttempt, {
-          paymentId: savedPayment.id,
-          expectedAmountCents,
-          currency: 'USD',
-          status: PaymentAttemptStatus.PENDING,
-        });
-        const savedAttempt = await tx.save(PaymentAttempt, initialAttempt);
+          const initialAttempt = tx.create(PaymentAttempt, {
+            paymentId: savedPayment.id,
+            expectedAmountCents,
+            currency: 'USD',
+            status: PaymentAttemptStatus.PENDING,
+          });
+          savedAttempt = await tx.save(PaymentAttempt, initialAttempt);
+        }
 
         // J. Guardar dirección permanente si corresponde
         if (
@@ -2299,32 +2342,34 @@ export class OrdersService {
           (savedOrder as any).guestOrderAccessToken = rawGuestAccessToken;
         }
 
-        postCommitCuboInput = {
-          order: {
-            id: savedOrder.id,
-            orderNumber: savedOrder.orderNumber,
-            totalAmount: savedOrder.totalAmount,
-          },
-          payment: {
-            id: savedPayment.id,
-            amount: savedPayment.amount,
-            currency: savedPayment.currency || 'USD',
-          },
-          contact: {
-            fullName: savedOrder.customerName,
-            email: savedOrder.customerEmail,
-            phone: savedOrder.customerPhone || contact.phone,
-          },
-          items: loadedItemsData.map((loaded) => ({
-            name: loaded.product.commercialName || 'Producto COCOA',
-            quantity: loaded.itemDto.quantity,
-            unitPrice: loaded.effectivePrice.toFixed(2),
-          })),
-          shippingTotal: savedOrder.deliveryCost,
-          globalDiscountTotal: '0.00',
-          correlationId: checkoutCorrelationId ?? undefined,
-          existingAttemptId: savedAttempt.id,
-        };
+        if (isCuboFlow && savedAttempt) {
+          postCommitCuboInput = {
+            order: {
+              id: savedOrder.id,
+              orderNumber: savedOrder.orderNumber,
+              totalAmount: savedOrder.totalAmount,
+            },
+            payment: {
+              id: savedPayment.id,
+              amount: savedPayment.amount,
+              currency: savedPayment.currency || 'USD',
+            },
+            contact: {
+              fullName: savedOrder.customerName,
+              email: savedOrder.customerEmail,
+              phone: savedOrder.customerPhone || contact.phone,
+            },
+            items: loadedItemsData.map((loaded) => ({
+              name: loaded.product.commercialName || 'Producto COCOA',
+              quantity: loaded.itemDto.quantity,
+              unitPrice: loaded.effectivePrice.toFixed(2),
+            })),
+            shippingTotal: savedOrder.deliveryCost,
+            globalDiscountTotal: '0.00',
+            correlationId: checkoutCorrelationId ?? undefined,
+            existingAttemptId: savedAttempt.id,
+          };
+        }
 
         // M. Construir y guardar responseBody sanitizado en la Idempotencia (excluye guestOrderAccessToken)
         const responseBody = {
@@ -2335,8 +2380,11 @@ export class OrdersService {
             status: savedOrder.status,
             paymentMethod,
             paymentStatus: payment.status,
-            attemptId: savedAttempt.id,
-            linkStatus: 'GENERATING' as 'GENERATING' | 'AVAILABLE',
+            attemptId: savedAttempt?.id ?? null,
+            linkStatus: (isCuboFlow ? 'GENERATING' : null) as
+              | 'GENERATING'
+              | 'AVAILABLE'
+              | null,
             paymentUrl: null as string | null,
             expiresAt: null as string | null,
             paymentDeadline: savedOrder.paymentDeadline
@@ -2360,9 +2408,10 @@ export class OrdersService {
           success: true,
           data: sanitizedCachedData,
         };
-        const txIdempotencyStatus = this.cuboService
-          ? CheckoutIdempotencyStatus.LINK_PENDING
-          : CheckoutIdempotencyStatus.COMPLETED;
+        const txIdempotencyStatus =
+          isCuboFlow && this.cuboService
+            ? CheckoutIdempotencyStatus.LINK_PENDING
+            : CheckoutIdempotencyStatus.COMPLETED;
 
         if (normalizedIdempotencyKey) {
           if (typeof tx.update === 'function') {
@@ -2372,7 +2421,7 @@ export class OrdersService {
               {
                 status: txIdempotencyStatus,
                 orderId: savedOrder.id,
-                attemptId: savedAttempt.id,
+                attemptId: savedAttempt?.id ?? null,
                 calculatedTotal: savedOrder.totalAmount,
                 response: sanitizedCachedResponse as any,
               },
@@ -2384,7 +2433,7 @@ export class OrdersService {
             if (idemp) {
               idemp.status = txIdempotencyStatus;
               idemp.orderId = savedOrder.id;
-              idemp.attemptId = savedAttempt.id;
+              idemp.attemptId = savedAttempt?.id ?? null;
               idemp.calculatedTotal = savedOrder.totalAmount;
               idemp.response = sanitizedCachedResponse as any;
               await tx.save(CheckoutIdempotency, idemp);
@@ -3496,8 +3545,11 @@ export class OrdersService {
   ): Promise<any> {
     const rawDto = checkoutDto as Record<string, any>;
     const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
+    const isAllowedPreviewMethod =
+      paymentMethod === PaymentMethod.CUBO ||
+      paymentMethod === PaymentMethod.PAY_AT_STORE;
     if (
-      paymentMethod !== PaymentMethod.CUBO ||
+      !isAllowedPreviewMethod ||
       rawDto.card !== undefined ||
       rawDto.simulateSuccess !== undefined ||
       rawDto.cardNumber !== undefined ||
@@ -3505,7 +3557,17 @@ export class OrdersService {
     ) {
       throw new BadRequestException({
         code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
-        message: 'El único método de pago permitido en e-commerce es CUBO',
+        message: 'Método de pago no permitido en e-commerce',
+      });
+    }
+    if (
+      paymentMethod === PaymentMethod.PAY_AT_STORE &&
+      checkoutDto.delivery?.deliveryType !== DeliveryType.STORE_PICKUP
+    ) {
+      throw new BadRequestException({
+        code: OrderErrorCode.PAY_AT_STORE_REQUIRES_STORE_PICKUP,
+        message:
+          'El pago en local (PAY_AT_STORE) solo está permitido para retiro en tienda (STORE_PICKUP)',
       });
     }
 
@@ -3961,6 +4023,11 @@ export class OrdersService {
 
     const total = totalEffective + Number(shippingTotal);
 
+    const allowedPaymentMethods =
+      deliveryMethod === DeliveryMethod.PICKUP
+        ? [PaymentMethod.CUBO, PaymentMethod.PAY_AT_STORE]
+        : [PaymentMethod.CUBO];
+
     return {
       success: true,
       data: {
@@ -3969,6 +4036,7 @@ export class OrdersService {
         shippingTotal: shippingTotal,
         total: total.toFixed(2),
         freeShippingApplied,
+        allowedPaymentMethods,
       },
     };
   }
@@ -4970,6 +5038,22 @@ export class OrdersService {
         });
       }
 
+      // 3b. Bloquear entrega presencial si el pago sigue pendiente (ej. PAY_AT_STORE sin aprobar)
+      const pickupPayment =
+        typeof tx.findOne === 'function'
+          ? await tx.findOne(Payment, { where: { orderId: order.id } })
+          : null;
+      if (pickupPayment && pickupPayment.status !== PaymentStatus.APPROVED) {
+        throw new BadRequestException({
+          success: false,
+          error: {
+            code: OrderErrorCode.ORDER_NOT_PAID,
+            message:
+              'No se puede entregar una orden con pago pendiente. Confirme el pago presencial antes de marcar como entregada.',
+          },
+        });
+      }
+
       // 4. Adquirir y bloquear reservas asociadas en orden determinista (ORDER BY res.id ASC)
       let reservations: InventoryReservation[] = [];
       try {
@@ -5512,6 +5596,263 @@ export class OrdersService {
     return manager
       ? await runInTx(manager)
       : await this.orderRepository.manager.transaction(runInTx);
+  }
+
+  /**
+   * BE-01: Confirmación atómica e idempotente de pago presencial PAY_AT_STORE desde el ERP.
+   * - Exclusivo para PAY_AT_STORE (CUBO estrictamente bloqueado).
+   * - Valida rol (ADMIN/CAJERO) y pertenencia a sucursal (branchId).
+   * - Verifica reservas activas sin expirar, consume stock físico una vez, actualiza métricas y encola outbox.
+   */
+  async confirmStorePayment(
+    orderIdentifier: string,
+    actor: any,
+    options?: {
+      paymentReference?: string;
+      markDelivered?: boolean;
+      notes?: string;
+    },
+  ): Promise<{
+    success: boolean;
+    alreadyApproved: boolean;
+    order: Order;
+    payment: Payment;
+  }> {
+    const actorRole = this.resolveActorRole(actor);
+    const actorId =
+      actor?.id || actor?.userId || (typeof actor === 'string' ? actor : null);
+    const actorBranchId = actor?.branchId || actor?.assignedBranchId || null;
+
+    if (actorRole !== 'ADMIN' && actorRole !== 'CAJERO') {
+      throw new ForbiddenException({
+        code: OrderErrorCode.FORBIDDEN_ROLE_TRANSITION,
+        message:
+          'Solo personal autorizado de caja o administración puede confirmar pagos presenciales',
+      });
+    }
+
+    const correlationId = crypto.randomUUID
+      ? crypto.randomUUID()
+      : Math.random().toString(36).substring(2, 15);
+
+    const txResult = await this.orderRepository.manager.transaction(
+      async (tx) => {
+        const identifier = (orderIdentifier || '').trim();
+        const isUuid = this.isValidUuid(identifier);
+
+        let lockedOrder: Order | null = null;
+        if (typeof tx.createQueryBuilder === 'function') {
+          const qb = tx
+            .createQueryBuilder(Order, 'ord')
+            .setLock('pessimistic_write');
+          if (isUuid) {
+            qb.where('ord.id = :id', { id: identifier });
+          } else {
+            qb.where('ord.orderNumber = :orderNumber', {
+              orderNumber: identifier,
+            });
+          }
+          lockedOrder = await qb.getOne();
+        }
+        const order = lockedOrder
+          ? await tx.findOne(Order, {
+              where: { id: lockedOrder.id },
+              relations: ['delivery', 'items'],
+            })
+          : await tx.findOne(Order, {
+              where: isUuid ? { id: identifier } : { orderNumber: identifier },
+              relations: ['delivery', 'items'],
+            });
+
+        if (!order) {
+          throw new NotFoundException({
+            code: OrderErrorCode.ORDER_NOT_FOUND,
+            message: `Pedido ${orderIdentifier} no encontrado`,
+          });
+        }
+
+        const orderBranchId = order.delivery?.branchId || null;
+        if (
+          actorRole !== 'ADMIN' &&
+          (!actorBranchId || !orderBranchId || actorBranchId !== orderBranchId)
+        ) {
+          throw new ForbiddenException({
+            code: OrderErrorCode.FORBIDDEN_BRANCH_MISMATCH,
+            message:
+              'No está autorizado para confirmar pagos de otra sucursal',
+          });
+        }
+
+        let payment: Payment | null = null;
+        if (typeof tx.createQueryBuilder === 'function') {
+          const pQb = tx
+            .createQueryBuilder(Payment, 'pay')
+            .setLock('pessimistic_write')
+            .where('pay.orderId = :orderId', { orderId: order.id });
+          payment = await pQb.getOne();
+        } else {
+          payment = await tx.findOne(Payment, {
+            where: { orderId: order.id },
+          });
+        }
+
+        if (!payment) {
+          throw new NotFoundException({
+            code: 'PAYMENT_NOT_FOUND',
+            message: `No existe registro de pago para la orden ${order.orderNumber}`,
+          });
+        }
+
+        if (
+          payment.paymentMethod === PaymentMethod.CUBO ||
+          payment.provider === PaymentProvider.CUBO
+        ) {
+          throw new ForbiddenException({
+            code: 'CUBO_MANUAL_APPROVAL_FORBIDDEN',
+            message: 'Los pagos CUBO no admiten aprobación manual en el ERP',
+          });
+        }
+
+        if (payment.paymentMethod !== PaymentMethod.PAY_AT_STORE) {
+          throw new BadRequestException({
+            code: OrderErrorCode.PAYMENT_METHOD_NOT_ALLOWED,
+            message:
+              'Solo se pueden confirmar pagos presenciales PAY_AT_STORE desde este endpoint',
+          });
+        }
+
+        if (payment.status === PaymentStatus.APPROVED) {
+          return {
+            success: true,
+            alreadyApproved: true,
+            order,
+            payment,
+          };
+        }
+
+        if (payment.status !== PaymentStatus.PENDING) {
+          throw new ConflictException({
+            code: OrderErrorCode.INVALID_PAYMENT_STATUS,
+            message: `El pago está en estado ${payment.status} y no puede confirmarse`,
+          });
+        }
+
+        if (
+          order.status === OrderStatus.CANCELLED ||
+          order.status === OrderStatus.DELIVERED
+        ) {
+          throw new ConflictException({
+            code: OrderErrorCode.ORDER_STATUS_NOT_MODIFIABLE,
+            message: `La orden está en estado terminal ${order.status}`,
+          });
+        }
+
+        const now = new Date();
+        const reservations = await tx.find(InventoryReservation, {
+          where: {
+            orderId: order.id,
+            status: ReservationStatus.ACTIVE,
+          },
+        });
+        const hasValidReservation =
+          Array.isArray(reservations) &&
+          reservations.length > 0 &&
+          reservations.every(
+            (r) => !r.expiresAt || new Date(r.expiresAt).getTime() > now.getTime(),
+          );
+        if (!hasValidReservation) {
+          throw new ConflictException({
+            code: 'RESERVATION_EXPIRED_OR_MISSING',
+            message:
+              'Las reservas de inventario han expirado o no están activas; no se puede confirmar el pago sin stock reservado',
+          });
+        }
+
+        payment.status = PaymentStatus.APPROVED;
+        payment.approvedAt = now;
+        if (options?.paymentReference) {
+          payment.externalReference = options.paymentReference;
+        }
+        payment.responseCode = 'STORE_PAYMENT_APPROVED';
+        const savedPayment = await tx.save(Payment, payment);
+
+        await this.consumeOrderReservations(order.id, tx, correlationId);
+
+        const previousStatus = order.status;
+        const targetStatus = options?.markDelivered
+          ? OrderStatus.DELIVERED
+          : OrderStatus.READY_FOR_PICKUP;
+        if (
+          order.status === OrderStatus.NEW ||
+          order.status === OrderStatus.PENDING ||
+          (options?.markDelivered &&
+            order.status === OrderStatus.READY_FOR_PICKUP)
+        ) {
+          order.status = targetStatus;
+        }
+
+        if (order.customerId && !order.customerMetricsCountedAt) {
+          const customer = await tx.findOne(Customer, {
+            where: { id: order.customerId },
+          });
+          if (customer) {
+            const currentSpent = new Decimal(customer.totalSpent || 0);
+            const orderTotal = new Decimal(order.totalAmount || 0);
+            customer.totalOrders = Number(customer.totalOrders || 0) + 1;
+            customer.totalSpent = currentSpent.plus(orderTotal).toFixed(2);
+            customer.lastOrderAt = now;
+            await tx.save(Customer, customer);
+          }
+          order.customerMetricsCountedAt = now;
+        }
+
+        const savedOrder = await tx.save(Order, order);
+
+        const history = tx.create(OrderStatusHistory, {
+          order: savedOrder,
+          statusBefore: previousStatus,
+          statusAfter: savedOrder.status,
+          changedById: actorId,
+          notes:
+            options?.notes ||
+            `Pago presencial PAY_AT_STORE confirmado en sucursal por ${actorRole}`,
+          correlationId,
+        });
+        await tx.save(OrderStatusHistory, history);
+
+        if (this.outboxService) {
+          await this.outboxService.enqueue(tx, {
+            aggregateId: savedOrder.id,
+            eventType: ORDER_PAYMENT_APPROVED,
+            deduplicationKey: `${savedOrder.id}:${ORDER_PAYMENT_APPROVED}`,
+            correlationId,
+            payload: {
+              eventId: crypto.randomUUID(),
+              orderId: savedOrder.id,
+              orderNumber: savedOrder.orderNumber,
+              customerId: savedOrder.customerId ?? null,
+              status: savedOrder.status,
+              paymentMethod: PaymentMethod.PAY_AT_STORE,
+              totalAmount: savedOrder.totalAmount,
+              currency: 'USD',
+            },
+          });
+        }
+
+        return {
+          success: true,
+          alreadyApproved: false,
+          order: savedOrder,
+          payment: savedPayment,
+        };
+      },
+    );
+
+    if (!txResult.alreadyApproved && this.outboxService) {
+      this.outboxService.processPendingEvents().catch(() => {});
+    }
+
+    return txResult;
   }
 
 }

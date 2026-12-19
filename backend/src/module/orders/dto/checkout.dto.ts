@@ -13,6 +13,10 @@ import {
   Min,
   ArrayNotEmpty,
   ValidateIf,
+  Validate,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
+  ValidationArguments,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { CheckoutSource } from '../enums/checkout-source.enum';
@@ -171,6 +175,23 @@ export class CheckoutDeliveryDto {
   isDefault?: boolean;
 }
 
+@ValidatorConstraint({ name: 'payAtStoreRequiresStorePickup', async: false })
+export class PayAtStoreRequiresStorePickupConstraint
+  implements ValidatorConstraintInterface
+{
+  validate(paymentMethod: unknown, args: ValidationArguments): boolean {
+    if (paymentMethod !== PaymentMethod.PAY_AT_STORE) {
+      return true;
+    }
+    const obj = args.object as { delivery?: { deliveryType?: DeliveryType } };
+    return obj?.delivery?.deliveryType === DeliveryType.STORE_PICKUP;
+  }
+
+  defaultMessage(): string {
+    return 'El pago en local (PAY_AT_STORE) solo está permitido para retiro en tienda (STORE_PICKUP) [PAY_AT_STORE_REQUIRES_STORE_PICKUP]';
+  }
+}
+
 export class CheckoutDto {
   @ApiProperty({
     enum: CheckoutSource,
@@ -211,19 +232,20 @@ export class CheckoutDto {
   delivery!: CheckoutDeliveryDto;
 
   @ApiPropertyOptional({
-    enum: [PaymentMethod.CUBO],
+    enum: [PaymentMethod.CUBO, PaymentMethod.PAY_AT_STORE],
     default: PaymentMethod.CUBO,
     description:
-      'Método de pago exclusivo del e-commerce COCOA (CUBO). Si se omite, el servidor asigna CUBO por defecto. Métodos legados (CARD, PAY_AT_STORE) son rechazados con 400 PAYMENT_METHOD_NOT_ALLOWED.',
+      'Método de pago permitido en e-commerce: CUBO (domicilio y retiro en tienda) o PAY_AT_STORE (exclusivo para STORE_PICKUP). Si se omite, el servidor asigna CUBO por defecto. CARD es rechazado con 400 PAYMENT_METHOD_NOT_ALLOWED.',
     example: PaymentMethod.CUBO,
   })
   @Transform(({ value }) =>
     value === undefined ? PaymentMethod.CUBO : value,
   )
-  @IsIn([PaymentMethod.CUBO], {
+  @IsIn([PaymentMethod.CUBO, PaymentMethod.PAY_AT_STORE], {
     message:
-      'El único método de pago permitido en e-commerce es CUBO (PAYMENT_METHOD_NOT_ALLOWED)',
+      'Método de pago no permitido en e-commerce (solo CUBO o PAY_AT_STORE en STORE_PICKUP)',
   })
+  @Validate(PayAtStoreRequiresStorePickupConstraint)
   paymentMethod?: PaymentMethod = PaymentMethod.CUBO;
 
   @ApiProperty({

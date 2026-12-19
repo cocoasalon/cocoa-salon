@@ -107,7 +107,7 @@ describe('BE-CUBO-11: Restricción del checkout E-commerce exclusivamente a CUBO
       expect(dto.paymentMethod).toBe(PaymentMethod.CUBO);
     });
 
-    it.each([PaymentMethod.CARD, PaymentMethod.PAY_AT_STORE, 'CASH', 'INVALID'])(
+    it.each([PaymentMethod.CARD, 'CASH', 'INVALID'])(
       'rechaza método de pago %s en CheckoutDto',
       async (invalidMethod) => {
         await expect(
@@ -124,6 +124,37 @@ describe('BE-CUBO-11: Restricción del checkout E-commerce exclusivamente a CUBO
         ).rejects.toThrow(BadRequestException);
       },
     );
+
+    it('rechaza PAY_AT_STORE con HOME_DELIVERY en CheckoutDto y lo acepta con STORE_PICKUP', async () => {
+      await expect(
+        validationPipe.transform(
+          {
+            ...validBasePayload,
+            paymentMethod: PaymentMethod.PAY_AT_STORE,
+          },
+          {
+            type: 'body',
+            metatype: CheckoutDto,
+          },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      const pickupDto = await validationPipe.transform(
+        {
+          ...validBasePayload,
+          paymentMethod: PaymentMethod.PAY_AT_STORE,
+          delivery: {
+            deliveryType: DeliveryType.STORE_PICKUP,
+            branchId: '22222222-2222-4222-8222-222222222222',
+          },
+        },
+        {
+          type: 'body',
+          metatype: CheckoutDto,
+        },
+      );
+      expect(pickupDto.paymentMethod).toBe(PaymentMethod.PAY_AT_STORE);
+    });
 
     it.each([
       { simulateSuccess: true },
@@ -227,7 +258,6 @@ describe('BE-CUBO-11: Restricción del checkout E-commerce exclusivamente a CUBO
 
     it.each([
       { paymentMethod: PaymentMethod.CARD },
-      { paymentMethod: PaymentMethod.PAY_AT_STORE },
       { paymentMethod: PaymentMethod.CUBO, simulateSuccess: true },
       { paymentMethod: PaymentMethod.CUBO, card: { cvv: '123' } },
       { paymentMethod: PaymentMethod.CUBO, cardNumber: '4111' },
@@ -249,9 +279,22 @@ describe('BE-CUBO-11: Restricción del checkout E-commerce exclusivamente a CUBO
       },
     );
 
+    it('OrdersService.checkout rechaza PAY_AT_STORE con HOME_DELIVERY con PAY_AT_STORE_REQUIRES_STORE_PICKUP', async () => {
+      await expect(
+        ordersService.checkout(
+          { ...validBasePayload, paymentMethod: PaymentMethod.PAY_AT_STORE } as any,
+          undefined,
+          '33333333-3333-4333-8333-333333333333',
+        ),
+      ).rejects.toMatchObject({
+        response: {
+          code: OrderErrorCode.PAY_AT_STORE_REQUIRES_STORE_PICKUP,
+        },
+      });
+    });
+
     it.each([
       { paymentMethod: PaymentMethod.CARD },
-      { paymentMethod: PaymentMethod.PAY_AT_STORE },
       { paymentMethod: PaymentMethod.CUBO, simulateSuccess: true },
       { paymentMethod: PaymentMethod.CUBO, card: {} },
     ])(

@@ -635,5 +635,32 @@ describe('AuthService (Pruebas Unitarias de Seguridad)', () => {
         service.resetPassword(rawToken, newPassword),
       ).rejects.toThrow('DB Disk Write Failure');
     });
+
+    it('Prueba: reset-password hace rollback transaccional si falla la invalidación de refresh tokens', async () => {
+      const rawToken = 'b'.repeat(64);
+      const tokenHash = crypto
+        .createHash('sha256')
+        .update(rawToken)
+        .digest('hex');
+
+      const tokenRecord = {
+        id: 'token-uuid-refresh-fail',
+        userId: mockUser.id,
+        tokenHash,
+        used: false,
+        expiresAt: new Date(Date.now() + 100000),
+      };
+
+      passwordResetTokenRepository.findOneBy.mockResolvedValue(tokenRecord);
+      userRepository.findOneBy.mockResolvedValue({ ...mockUser });
+      userRepository.save.mockResolvedValue({ ...mockUser });
+      refreshTokenRepository.update.mockRejectedValueOnce(
+        new Error('REFRESH_REVOKE_FAILED'),
+      );
+
+      await expect(
+        service.resetPassword(rawToken, newPassword),
+      ).rejects.toThrow('REFRESH_REVOKE_FAILED');
+    });
   });
 });

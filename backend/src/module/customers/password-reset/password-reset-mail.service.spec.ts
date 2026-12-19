@@ -9,7 +9,7 @@ function makeService(mode: string, overrides: Record<string, unknown> = {}) {
     MAILGUN_API_KEY: 'mg-key-not-real',
     MAILGUN_DOMAIN: 'mg.example.com',
     MAILGUN_REGION: 'US',
-    MAIL_FROM: 'Iris Accesorios <notificaciones@example.com>',
+    MAIL_FROM: 'Cocoa Salon <notificaciones@example.com>',
     RESET_MAIL_TIMEOUT_MS: 1000,
     ...overrides,
   };
@@ -56,7 +56,8 @@ describe('Customer OTP mail transport / BE-AUTH/MAIL 05-07,11 (Resend & Mailgun)
     });
     const opts = (global.fetch as jest.Mock).mock.calls[0][1];
     expect(opts.body).toContain('000001');
-    expect(opts.body).toContain('Iris Accesorios');
+    expect(opts.body).toContain('Cocoa Salon');
+    expect(opts.body).not.toMatch(/iris/i);
     expect(opts.body).not.toMatch(/woden/i);
     expect(opts.method).toBe('POST');
   });
@@ -132,12 +133,17 @@ describe('Customer OTP mail transport / BE-AUTH/MAIL 05-07,11 (Resend & Mailgun)
         expect(init.body).toBeInstanceOf(FormData);
         const form = init.body as FormData;
         expect(form.get('from')).toBe(
-          'Iris Accesorios <notificaciones@example.com>',
+          'Cocoa Salon <notificaciones@example.com>',
         );
         expect(form.get('to')).toBe('buyer@example.com');
-        expect(form.get('subject')).toContain('Iris Accesorios');
+        expect(form.get('subject')).toContain('Cocoa Salon');
+        expect(form.get('subject')).not.toMatch(/iris/i);
+        expect(form.get('text')).toContain('Cocoa Salon');
+        expect(form.get('text')).not.toMatch(/iris/i);
         expect(form.get('text')).toContain('000047');
         expect(form.get('text')).toContain('15 minutos');
+        expect(form.get('html')).toContain('COCOA SALON');
+        expect(form.get('html')).not.toMatch(/iris/i);
         expect(form.get('html')).toContain('000047');
         expect(form.get('html')).toContain('15 minutos');
         expect(form.get('o:tracking')).toBe('no');
@@ -247,7 +253,7 @@ describe('Customer OTP mail transport / BE-AUTH/MAIL 05-07,11 (Resend & Mailgun)
       { MAILGUN_DOMAIN: '' },
       { MAILGUN_REGION: 'JP' },
       { MAIL_FROM: 'invalid-from' },
-      { MAIL_FROM: 'Iris\r\n<notificaciones@example.com>' },
+      { MAIL_FROM: 'Cocoa\r\n<notificaciones@example.com>' },
     ])(
       'rechaza configuración inválida (%j) sin llamar a fetch',
       async (override) => {

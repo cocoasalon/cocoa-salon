@@ -122,8 +122,12 @@ export class OrderPricingService {
     const rawDto = checkoutDto as Record<string, any>;
     const paymentMethod = checkoutDto.paymentMethod ?? PaymentMethod.CUBO;
 
+    const isAllowedMethod =
+      paymentMethod === PaymentMethod.CUBO ||
+      paymentMethod === PaymentMethod.PAY_AT_STORE;
+
     if (
-      paymentMethod !== PaymentMethod.CUBO ||
+      !isAllowedMethod ||
       rawDto.card !== undefined ||
       rawDto.simulateSuccess !== undefined ||
       rawDto.cardNumber !== undefined ||
@@ -131,7 +135,18 @@ export class OrderPricingService {
     ) {
       throw new BadRequestException({
         code: 'PAYMENT_METHOD_NOT_ALLOWED',
-        message: 'El único método de pago permitido en e-commerce es CUBO',
+        message: 'Método de pago no permitido en e-commerce',
+      });
+    }
+
+    if (
+      paymentMethod === PaymentMethod.PAY_AT_STORE &&
+      delivery.deliveryType !== DeliveryType.STORE_PICKUP
+    ) {
+      throw new BadRequestException({
+        code: 'PAY_AT_STORE_REQUIRES_STORE_PICKUP',
+        message:
+          'El pago en local (PAY_AT_STORE) solo está permitido para retiro en tienda (STORE_PICKUP)',
       });
     }
 
@@ -524,6 +539,11 @@ export class OrderPricingService {
     const shipping = this.calculateShippingCost(deliveryMethod, totalEffective);
     const total = totalEffective + Number(shipping.shippingTotal);
 
+    const allowedPaymentMethods =
+      deliveryMethod === DeliveryMethod.PICKUP
+        ? [PaymentMethod.CUBO, PaymentMethod.PAY_AT_STORE]
+        : [PaymentMethod.CUBO];
+
     return {
       success: true,
       data: {
@@ -532,6 +552,7 @@ export class OrderPricingService {
         shippingTotal: shipping.shippingTotal,
         total: total.toFixed(2),
         freeShippingApplied: shipping.freeShippingApplied,
+        allowedPaymentMethods,
       },
     };
   }

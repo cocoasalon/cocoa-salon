@@ -1,13 +1,16 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { MailService } from './services/mail.service';
+import { ErpMailService } from './services/erp-mail.service';
 
-/**
- * Módulo de compatibilidad para las dependencias opcionales de Auth y Users.
- *
- * No registra un transportador de correo para el ERP: las dependencias de
- * MailService son @Optional() y deben permanecer ausentes hasta que se
- * implemente explícitamente un proveedor para ese ámbito.
- * El servicio de recuperación de contraseña del e-commerce se mantiene
- * independiente en src/module/customers/password-reset/.
- */
-@Module({})
+@Module({
+  imports: [ConfigModule],
+  providers: [
+    {
+      provide: MailService,
+      useClass: ErpMailService,
+    },
+  ],
+  exports: [MailService],
+})
 export class MailModule {}

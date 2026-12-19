@@ -14,6 +14,7 @@ import { NeonStorageService } from './module/storage/neon-storage.service';
 import { createNeonUploadsMiddleware } from './module/storage/uploads.middleware';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { buildCorsOptions } from './config/cors.config';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -32,33 +33,9 @@ async function bootstrap() {
 
   // Normalizar los orígenes permitidos: Origin del navegador NO incluye la barra final.
   // Conservar ambos sitios de Render aunque CORS_ORIGINS solo incluya uno de ellos.
-  const configuredOrigins = configService.get<string>('CORS_ORIGINS')?.split(',') ?? [];
-  const allowedOrigins = [...new Set([
-    'https://cocoa-salon-2.onrender.com', // ecommerce
-    'https://cocoa-salon-1.onrender.com', // ERP
-    ...configuredOrigins,
-  ].map((origin) => origin.trim().replace(/\/+$/, '')).filter((origin) => {
-    try {
-      const parsed = new URL(origin);
-      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-        parsed.origin === origin;
-    } catch {
-      return false;
-    }
-  }))];
-
-  app.enableCors({
-    origin: allowedOrigins,
-    credentials: true,
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Idempotency-Key',
-      'X-Cart-Token',
-      'X-Order-Access-Token',
-    ],
-    exposedHeaders: ['X-Cart-Token'],
-  });
+  app.enableCors(
+    buildCorsOptions(configService.get<string>('CORS_ORIGINS')),
+  );
 
   // /uploads ahora lee archivos de Neon Storage, sin depender del disco local.
   // Se registra después de CORS para permitir imágenes/PDF entre orígenes autorizados.

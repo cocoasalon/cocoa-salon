@@ -44,6 +44,11 @@ export class EcommerceCheckoutController {
             shippingTotal: { type: 'string', example: '4.00' },
             total: { type: 'string', example: '95.00' },
             freeShippingApplied: { type: 'boolean', example: false },
+            allowedPaymentMethods: {
+              type: 'array',
+              items: { type: 'string', enum: ['CUBO', 'PAY_AT_STORE'] },
+              example: ['CUBO', 'PAY_AT_STORE'],
+            },
           },
         },
       },
@@ -53,7 +58,7 @@ export class EcommerceCheckoutController {
     status: 400,
     type: OrderErrorResponseDto,
     description:
-      'Error de validación en método de pago (PAYMENT_METHOD_NOT_ALLOWED: solo CUBO es admitido), datos de contacto (INVALID_CONTACT_PHONE) o datos de entrega',
+      'Error de validación en método de pago (PAYMENT_METHOD_NOT_ALLOWED o PAY_AT_STORE_REQUIRES_STORE_PICKUP), datos de contacto (INVALID_CONTACT_PHONE) o datos de entrega',
   })
   @ApiResponse({
     status: 409,
