@@ -4,7 +4,7 @@ export type CheckoutSource = "CART" | "BUY_NOW";
 
 export type DeliveryType = "HOME_DELIVERY" | "STORE_PICKUP";
 
-export type PaymentMethod = "CARD" | "PAY_AT_STORE";
+export type PaymentMethod = "CUBO" | "CARD" | "PAY_AT_STORE";
 
 export type CustomerType = "REGISTERED" | "GUEST";
 
@@ -47,14 +47,6 @@ export interface CheckoutContact {
   phone: string;
 }
 
-export interface CheckoutCard {
-  number: string;
-  holderName: string;
-  expiration: string;
-  cvv: string;
-  brand?: "VISA" | "MASTERCARD" | null;
-}
-
 export interface CheckoutPreviewRequest {
   source: CheckoutSource;
   items?: CheckoutItem[];
@@ -81,7 +73,6 @@ export interface CheckoutCartRequest {
   delivery: HomeDelivery | StorePickup;
   paymentMethod: PaymentMethod;
   saveAddress: boolean;
-  card?: CheckoutCard;
 }
 
 export interface CheckoutBuyNowRequest {
@@ -94,7 +85,6 @@ export interface CheckoutBuyNowRequest {
   delivery: HomeDelivery | StorePickup;
   paymentMethod: PaymentMethod;
   saveAddress: boolean;
-  card?: CheckoutCard;
 }
 
 export type CheckoutRequest =
@@ -102,6 +92,11 @@ export type CheckoutRequest =
   | CheckoutBuyNowRequest;
 
 export interface Order {
+  orderId: string;
+  attemptId: string;
+  linkStatus: "GENERATING" | "AVAILABLE";
+  paymentUrl: string | null;
+  expiresAt: string | null;
   orderNumber: string;
   status: OrderStatus;
   paymentMethod: PaymentMethod;

@@ -8,6 +8,7 @@ import OrderCancellationAction from "@/components/account/OrderCancellationActio
 
 function getStatusLabel(status: string) {
   const labels: Record<string, string> = {
+    CUBO: "Cubo",
     NEW: "Nuevo",
     PENDING: "Pendiente",
     CONFIRMED: "Confirmado",

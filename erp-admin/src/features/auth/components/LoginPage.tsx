@@ -6,6 +6,7 @@ import {
   type ChangeEvent,
 } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { loginSchema, type LoginFormValues } from "../schemas/login.schema";
 import { useForm } from "react-hook-form";
@@ -454,7 +455,10 @@ export default function LoginPage() {
                 </p>
               )}
 
-              <div className="mt-12 flex justify-center">
+              <div className="mt-4 text-right">
+                <Link href="/recuperar-contrasena" className="text-sm underline">¿Olvidaste la contraseña?</Link>
+              </div>
+              <div className="mt-8 flex justify-center">
                 <Button
                   type="submit"
                   loading={isLoading}

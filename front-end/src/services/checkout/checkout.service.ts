@@ -51,7 +51,7 @@ export function getCheckoutErrorMessage(error: Error): string {
     ? getErrorCode(error.response)
     : error instanceof CheckoutError ? error.code : undefined;
   if (code === "INVALID_PAYMENT_COMBINATION" || error.message === "Combinación de método de pago y tipo de entrega no permitida") {
-    return "Para pagar en la tienda, selecciona «Retiro en tienda». Si prefieres entrega a domicilio, elige «Pago con tarjeta».";
+    return "No se pudo utilizar Cubo con la modalidad de entrega seleccionada. Revisa las opciones e intenta nuevamente.";
   }
   return error.message;
 }
@@ -70,7 +70,7 @@ export async function getCheckoutPreview(
       ...(data.items ? { items: data.items } : {}),
       contact: data.contact,
       delivery: mapDelivery(data),
-      paymentMethod: data.paymentMethod,
+      paymentMethod: "CUBO",
     },
   });
 
@@ -97,7 +97,6 @@ export async function createCheckout(
   data: CheckoutRequest,
   idempotencyKey: string,
 ): Promise<Order> {
-  const digits = data.card?.number.replace(/\D/g, "") ?? "";
   const payload = {
     source: data.source,
     ...(data.source === "BUY_NOW" ? { items: data.items } : {}),
@@ -105,17 +104,7 @@ export async function createCheckout(
     contact: data.contact,
     delivery: mapDelivery(data),
     saveAddress: data.saveAddress,
-    paymentMethod: data.paymentMethod,
-    ...(data.paymentMethod === "CARD"
-      ? {
-          card: {
-            cardLastFour: digits.slice(-4),
-            cardBrand: data.card?.brand ?? "UNKNOWN",
-            cardToken: `tok_web_${crypto.randomUUID()}`,
-            simulateSuccess: true,
-          },
-        }
-      : {}),
+    paymentMethod: "CUBO",
   };
 
   try {
@@ -138,4 +127,30 @@ export async function createCheckout(
     }
     throw error;
   }
+}
+
+export interface CuboPaymentState {
+  orderId: string;
+  orderNumber: string;
+  uiStatus: "PENDING" | "APPROVED" | "REJECTED" | "IN_REVIEW";
+  paymentStatus: string;
+  linkStatus: "GENERATING" | "AVAILABLE" | "UNAVAILABLE";
+  paymentUrl: string | null;
+  pollIntervalMs: number;
+  maxPollAttempts: number;
+}
+
+export async function getCuboPaymentStatus(orderId: string, guestAccessToken?: string | null, signal?: AbortSignal): Promise<CuboPaymentState> {
+  const response = await apiRequest<CuboPaymentState | { data: CuboPaymentState }>(
+    `/payments/cubo/status/${encodeURIComponent(orderId)}`,
+    { method: "GET", headers: { ...getCheckoutHeaders(), ...(guestAccessToken ? { "X-Guest-Access-Token": guestAccessToken } : {}) }, signal },
+  );
+  return "data" in response ? response.data : response;
+}
+
+export async function retryCuboPayment(orderId: string, guestAccessToken?: string | null) {
+  await apiRequest(`/payments/cubo/retry/${encodeURIComponent(orderId)}`, {
+    method: "POST",
+    headers: { ...getCheckoutHeaders(), ...(guestAccessToken ? { "X-Guest-Access-Token": guestAccessToken } : {}) },
+  });
 }

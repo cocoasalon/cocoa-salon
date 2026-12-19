@@ -1,7 +1,7 @@
 "use client";
 
 import { useCart } from "@/hooks/cart/useCart";
-import { useMemo, useEffect, useState, useSyncExternalStore } from "react";
+import { useMemo, useEffect, useState, useSyncExternalStore, useRef } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -17,7 +17,6 @@ import type {
   CheckoutPreviewResponse,
 } from "@/types/checkout/checkout.types";
 
-import type { PaymentData, PaymentMethod } from "@/components/checkout/CheckoutPayment";
 
 import AccordionStep from "@/components/checkout/AccordionStep";
 import type { CheckoutStep } from "@/components/checkout/CheckoutSteps";
@@ -35,7 +34,6 @@ import LegalAcceptanceFields from "@/features/legal-acceptance/LegalAcceptanceFi
 import { LEGAL_ACCEPTANCE_REQUIRED_EVENT, LEGAL_DOCUMENT_TYPES } from "@/features/legal-acceptance/legal-acceptance";
 import { useLegalAcceptances } from "@/features/legal-acceptance/useLegalAcceptances";
 import {
-  clearBuyNowSelection,
   readBuyNowSelection,
 } from "@/lib/buy-now";
 import type { BuyNowSelection } from "@/lib/buy-now";
@@ -56,7 +54,6 @@ const STEP_TITLES: Record<CheckoutStep, string> = {
 export default function CheckoutPage() {
   const router = useRouter();
   const {
-    clearCart,
     items,
     totalItems,
     subtotal,
@@ -96,10 +93,10 @@ export default function CheckoutPage() {
 
   const [completedSteps, setCompletedSteps] =
     useState<Set<CheckoutStep>>(new Set());
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null);
 
   const [isSubmitting, setIsSubmitting] =
     useState(false);
+  const submitting = useRef(false);
 
   const [checkoutError, setCheckoutError] =
     useState<string | null>(null);
@@ -114,6 +111,10 @@ export default function CheckoutPage() {
     useState<BuyNowSelection | null>(null);
   useEffect(() => {
     try {
+      if (sessionStorage.getItem("cocoa_cubo_order")) {
+        router.replace("/checkout/resultado");
+        return;
+      }
       const raw = sessionStorage.getItem("woden_checkout_state");
 
       if (raw) {
@@ -123,7 +124,6 @@ export default function CheckoutPage() {
           deliveryType?: "HOME_DELIVERY" | "STORE_PICKUP";
           currentStep?: CheckoutStep | null;
           completedSteps?: CheckoutStep[];
-          paymentMethod?: PaymentMethod | null;
         };
 
         if (saved.contact) setContact(saved.contact);
@@ -149,19 +149,14 @@ export default function CheckoutPage() {
           );
         }
 
-        if (
-          saved.paymentMethod === "CARD" ||
-          saved.paymentMethod === "PAY_AT_STORE"
-        ) {
-          setPaymentMethod(saved.paymentMethod);
-        }
+
       }
     } catch {
       sessionStorage.removeItem("woden_checkout_state");
     }
 
     setCheckoutStateRestored(true);
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (!checkoutStateRestored) return;
@@ -174,7 +169,6 @@ export default function CheckoutPage() {
         deliveryType,
         currentStep,
         completedSteps: Array.from(completedSteps),
-        paymentMethod,
       }),
     );
   }, [
@@ -184,7 +178,6 @@ export default function CheckoutPage() {
     deliveryType,
     currentStep,
     completedSteps,
-    paymentMethod,
   ]);
   const showValidationError = (
     message: string,
@@ -254,7 +247,7 @@ export default function CheckoutPage() {
             branchId: shipping.branchId,
           },
 
-    paymentMethod: "CARD",
+    paymentMethod: "CUBO",
   }), [buyNowSelection, contact, deliveryType, shipping]);
 
   const buyNowSubtotal = buyNowSelection
@@ -403,18 +396,10 @@ export default function CheckoutPage() {
     setCompletedSteps(new Set(["contact", "shipping"]));
     setCurrentStep("payment");
   };
-  const handleFinalCheckout = async (payment: PaymentData | null) => {
-    if (isSubmitting) return;
+  const handleFinalCheckout = async () => {
+    if (submitting.current) return;
     if (!validateCheckoutDetails()) return;
-    if (!payment) {
-      showValidationError("Selecciona un mÃ©todo de pago para continuar.", "payment");
-      return;
-    }
-    if (payment.method === "PAY_AT_STORE" && deliveryType !== "STORE_PICKUP") {
-      showValidationError("Para pagar en el local, selecciona Retiro en tienda.", "shipping");
-      return;
-    }
-
+    submitting.current = true;
     setIsSubmitting(true);
     setCheckoutError(null);
 
@@ -427,9 +412,6 @@ export default function CheckoutPage() {
       const customerType = isAuthenticated
         ? ("REGISTERED" as const)
         : ("GUEST" as const);
-      const paymentMethod = payment.method === "PAY_AT_STORE"
-        ? ("PAY_AT_STORE" as const)
-        : ("CARD" as const);
       const checkoutData = {
         customerType,
         ...(!isAuthenticated ? { legalAcceptances: guestLegal.acceptances } : {}),
@@ -446,14 +428,8 @@ export default function CheckoutPage() {
             : {
                 branchId: shipping.branchId,
               },
-        paymentMethod,
+        paymentMethod: "CUBO" as const,
         saveAddress: shipping.saveInfo,
-        ...(payment.method === "CARD" &&
-        payment.card
-          ? {
-              card: payment.card,
-            }
-          : {}),
       };
       const checkoutRequest: CheckoutRequest = buyNowSelection
         ? {
@@ -471,38 +447,13 @@ export default function CheckoutPage() {
         idempotencyKey,
       );
 
-      /*
-       * Guardar el token del invitado temporalmente.
-       * Nunca se agrega a la URL ni se imprime en consola.
-       */
-      if (response.guestOrderAccessToken) {
-        sessionStorage.setItem(
-          "guestOrderAccessToken",
-          response.guestOrderAccessToken,
-        );
-      }
-
-      /*
-       * La orden fue creada correctamente.
-       * Ahora se limpia el carrito.
-       */
-      if (buyNowSelection) {
-        clearBuyNowSelection();
-      } else {
-        await clearCart();
-      }
-
+      sessionStorage.setItem("cocoa_cubo_order", JSON.stringify({
+        orderId: response.orderId,
+        guestAccessToken: response.guestOrderAccessToken ?? null,
+        buyNow: Boolean(buyNowSelection),
+      }));
       sessionStorage.removeItem("woden_checkout_state");
-
-      /*
-       * Ir a la pantalla de confirmaciÃ³n.
-       * El token NO viaja por la URL.
-       */
-      router.push(
-        `/checkout/confirmacion?orderNumber=${encodeURIComponent(
-          response.orderNumber,
-        )}&customerType=${isAuthenticated ? "AUTHENTICATED" : "GUEST"}`,
-      );
+      router.replace("/checkout/resultado?start=1");
     } catch (error) {
       if (error instanceof CheckoutError && error.code === "LEGAL_DOCUMENT_VERSION_CHANGED") {
         guestLegal.reload();
@@ -552,7 +503,9 @@ export default function CheckoutPage() {
       showValidationError(
         "OcurriÃ³ un error al procesar la compra. Intenta nuevamente.",
         "payment",
-      );    } finally {
+      );
+    } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
@@ -628,12 +581,7 @@ export default function CheckoutPage() {
                     <div hidden={currentStep !== "payment"}>
                       {checkoutStateRestored && (
                         <CheckoutPayment
-                          initialMethod={paymentMethod}
-                          onMethodChange={setPaymentMethod}
                           onContinue={handleFinalCheckout}
-            onValidationError={(message, fieldId) =>
-              showValidationError(message, "payment", fieldId)
-            }
                           isSubmitting={isSubmitting}
                         confirmationFields={!sessionIdentity && (
                           <LegalAcceptanceFields
